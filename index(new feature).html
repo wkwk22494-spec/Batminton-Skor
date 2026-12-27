@@ -27,7 +27,7 @@ button{border:0;border-radius:12px;padding:15px 10px;font-size:16px;font-weight:
 </head>
 <body>
 <main>
-<header><h1>🏸 BADMINTON AI SCORE</h1><div class="sub">Papan skor manual dan suara</div></header>
+<header><h1>🏸 BADMINTON AI SCORE</h1><div class="sub">Papan skor manual</div></header>
 <section class="teams" aria-label="Papan skor">
   <div class="team a"><h2>🔵 TIM A</h2><div class="players">Pemain 1 &amp; 2</div><div class="score" id="scoreA" aria-live="polite">0</div><button class="add" type="button" onclick="addPoint('A')">+1 POIN</button></div>
   <div class="team b"><h2>🔴 TIM B</h2><div class="players">Pemain 3 &amp; 4</div><div class="score" id="scoreB" aria-live="polite">0</div><button class="add" type="button" onclick="addPoint('B')">+1 POIN</button></div>
@@ -44,11 +44,11 @@ button{border:0;border-radius:12px;padding:15px 10px;font-size:16px;font-weight:
   <button type="button" id="voiceButton" onclick="toggleVoice()">🎙️ Aktifkan perintah suara</button>
   <div class="voice-status" id="voiceStatus" aria-live="polite">Mode suara mati.</div>
   <div class="voice-commands">
-    <span>“Skor biru” → Tim A +1</span><span>“Skor merah” → Tim B +1</span>
+    <span>“Biru” → Tim A +1</span><span>“Merah” → Tim B +1</span>
     <span>“Batalkan skor”</span><span>“Koreksi biru / merah”</span>
     <span>“Ulangi skor”</span><span>“Mode suara mati”</span>
   </div>
-  <div class="voice-help">Perintah hanya dijalankan jika frasa cocok secara jelas. Satu hasil ucapan hanya menjalankan satu tindakan. Gunakan Chrome Android melalui HTTPS dan koneksi internet.</div>
+  <div class="voice-help">Ucapkan satu kata saja: “biru” untuk Tim A atau “merah” untuk Tim B. Perintah lain tetap menggunakan frasa yang ditampilkan. Gunakan Chrome Android melalui HTTPS dan koneksi internet.</div>
 </section>
 <div class="message" id="message" aria-live="polite">Tekan +1 POIN untuk menambah skor tim.</div>
 </main>
@@ -173,8 +173,8 @@ function runVoiceCommand(raw) {
   let command = "";
 
   // Sengaja memakai frasa utuh, bukan sekadar mencari huruf A/B di kalimat.
-  if (/^(skor|poin) biru$/.test(phrase)) command = "A";
-  else if (/^(skor|poin) merah$/.test(phrase)) command = "B";
+  if (phrase === "biru") command = "A";
+  else if (phrase === "merah") command = "B";
   else if (/^(batalkan skor|undo skor)$/.test(phrase)) command = "UNDO";
   else if (/^koreksi biru$/.test(phrase)) command = "CORRECT_A";
   else if (/^koreksi merah$/.test(phrase)) command = "CORRECT_B";
