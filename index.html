@@ -38,7 +38,7 @@ button{border:0;border-radius:12px;padding:15px 10px;font-size:16px;font-weight:
 <section class="voice-panel" aria-label="Kontrol suara">
   <button type="button" id="voiceButton" onclick="toggleVoiceRecognition()">🎙️ Aktifkan perintah suara</button>
   <div class="voice-status" id="voiceStatus" aria-live="polite">Perintah: “poin A” atau “poin B”.</div>
-  <div class="voice-help">Gunakan Chrome Android melalui HTTPS, izinkan mikrofon, dan aktifkan koneksi internet. File yang dibuka langsung dari penyimpanan (file://) dapat ditolak browser.</div>
+  <div class="voice-help">Gunakan Chrome Android melalui HTTPS dan koneksi internet. Tekan tombol suara, lalu ucapkan “poin A” atau “poin B”.</div>
 </section>
 <div class="message" id="message" aria-live="polite">Tekan +1 POIN untuk menambah skor tim.</div>
 </main>
@@ -48,8 +48,8 @@ let scoreB = 0;
 const history = [];
 let recognition = null;
 let voiceActive = false;
-let restartingRecognition = false;
-let microphoneStream = null;
+let restartTimer = null;
+let lastVoiceCommandAt = 0;
 
 function render() {
   document.getElementById("scoreA").textContent = scoreA;
@@ -80,88 +80,83 @@ function undoPoint() {
     "Poin terakhir dibatalkan.";
 }
 
-async function toggleVoiceRecognition() {
+function toggleVoiceRecognition() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const status = document.getElementById("voiceStatus");
   const button = document.getElementById("voiceButton");
 
   if (!SpeechRecognition) {
-    status.textContent = "Browser ini belum mendukung pengenalan suara. Coba Chrome Android terbaru.";
+    status.textContent = "Pengenalan suara tidak didukung browser ini. Gunakan Chrome Android terbaru.";
     return;
   }
 
   if (voiceActive) {
     voiceActive = false;
-    restartingRecognition = false;
+    clearTimeout(restartTimer);
     if (recognition) recognition.stop();
-    if (microphoneStream) microphoneStream.getTracks().forEach(track => track.stop());
-    microphoneStream = null;
     button.textContent = "🎙️ Aktifkan perintah suara";
     button.classList.remove("listening");
     status.textContent = "Perintah suara dinonaktifkan.";
     return;
   }
 
-  // SpeechRecognition umumnya memerlukan secure origin (HTTPS/localhost)
-  // dan izin mikrofon. File yang dibuka langsung dari penyimpanan bisa ditolak.
   if (!window.isSecureContext) {
-    status.textContent = "Tidak diizinkan: halaman bukan secure context. Buka aplikasi melalui HTTPS, bukan file://.";
-    return;
-  }
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    status.textContent = "Akses mikrofon tidak tersedia di browser ini. Gunakan Chrome Android melalui HTTPS.";
+    status.textContent = "Halaman harus dibuka melalui HTTPS.";
     return;
   }
 
-  try {
-    microphoneStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  } catch (err) {
-    const reason = err.name === "NotAllowedError" || err.name === "PermissionDeniedError"
-      ? "Izin mikrofon ditolak. Izinkan Mikrofon untuk situs ini di pengaturan Chrome Android."
-      : "Mikrofon gagal dibuka: " + err.name + ". Periksa mikrofon dan izin situs.";
-    status.textContent = reason;
-    return;
-  }
-
+  // SpeechRecognition mengelola mikrofon sendiri. Jangan membuka getUserMedia
+  // bersamaan karena dapat mengganggu sesi pengenalan suara di Android.
   recognition = new SpeechRecognition();
   recognition.lang = "id-ID";
   recognition.continuous = true;
   recognition.interimResults = false;
-  recognition.maxAlternatives = 3;
+  recognition.maxAlternatives = 5;
   voiceActive = true;
 
   recognition.onstart = () => {
     button.textContent = "⏹️ Matikan perintah suara";
     button.classList.add("listening");
-    status.textContent = "Mendengarkan. Ucapkan: poin A atau poin B.";
+    status.textContent = "Mendengarkan. Ucapkan dengan jelas: poin A atau poin B.";
   };
 
   recognition.onresult = (event) => {
     for (let i = event.resultIndex; i < event.results.length; i++) {
-      if (!event.results[i].isFinal) continue;
-      const alternatives = Array.from(event.results[i]).map(item => item.transcript.toLowerCase().trim());
-      const phrase = alternatives.join(" ");
-      status.textContent = 'Terdengar: "' + phrase + '"';
+      const result = event.results[i];
+      if (!result.isFinal) continue;
 
-      // Hanya perintah eksplisit agar percakapan biasa tidak mengubah skor.
-      if (/\bpoin\s+(tim\s+)?a\b/.test(phrase)) {
-        addPoint("A", "suara");
-        status.textContent = 'Perintah dikenali: poin Tim A. Skor A: ' + scoreA;
-      } else if (/\bpoin\s+(tim\s+)?b\b/.test(phrase)) {
-        addPoint("B", "suara");
-        status.textContent = 'Perintah dikenali: poin Tim B. Skor B: ' + scoreB;
+      const alternatives = Array.from(result).map(item =>
+        item.transcript.toLowerCase().trim()
+          .replace(/[.,!?]/g, " ")
+          .replace(/\s+/g, " ")
+      );
+      status.textContent = 'Terdengar: "' + alternatives[0] + '"';
+
+      // Cocokkan tiap alternatif secara terpisah, bukan digabung menjadi satu kalimat.
+      let team = null;
+      for (const phrase of alternatives) {
+        if (/\bpoin\s+(?:tim\s+)?a\b/.test(phrase)) { team = "A"; break; }
+        if (/\bpoin\s+(?:tim\s+)?b\b/.test(phrase)) { team = "B"; break; }
+      }
+
+      if (team) {
+        // Mencegah satu ucapan yang sama menambah skor dua kali dalam jeda singkat.
+        const now = Date.now();
+        if (now - lastVoiceCommandAt < 1200) continue;
+        lastVoiceCommandAt = now;
+        addPoint(team, "suara");
+        status.textContent = "Perintah dikenali: poin Tim " + team + ". Skor: " + (team === "A" ? scoreA : scoreB);
       } else {
-        status.textContent += ' | Tidak dikenali. Katakan “poin A” atau “poin B”.';
+        status.textContent += ' | Tidak dikenali. Ucapkan "poin A" atau "poin B".';
       }
     }
   };
 
   recognition.onerror = (event) => {
-    status.textContent = "Kesalahan mikrofon/pengenalan suara: " + event.error;
-    if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+    status.textContent = "Pengenalan suara gagal: " + event.error + ". Periksa koneksi internet dan izin situs.";
+    if (["not-allowed", "service-not-allowed", "audio-capture"].includes(event.error)) {
       voiceActive = false;
-      if (microphoneStream) microphoneStream.getTracks().forEach(track => track.stop());
-      microphoneStream = null;
+      clearTimeout(restartTimer);
       button.textContent = "🎙️ Aktifkan perintah suara";
       button.classList.remove("listening");
     }
@@ -169,12 +164,17 @@ async function toggleVoiceRecognition() {
 
   recognition.onend = () => {
     if (voiceActive) {
-      // Beberapa browser menghentikan sesi otomatis; mulai ulang selama mode aktif.
-      setTimeout(() => {
-        if (voiceActive && recognition) {
-          try { recognition.start(); } catch (e) { /* sesi mungkin masih ditutup browser */ }
+      clearTimeout(restartTimer);
+      restartTimer = setTimeout(() => {
+        if (!voiceActive || !recognition) return;
+        try { recognition.start(); }
+        catch (error) {
+          status.textContent = "Sesi suara berhenti. Tekan tombol untuk mencoba lagi.";
+          voiceActive = false;
+          button.textContent = "🎙️ Aktifkan perintah suara";
+          button.classList.remove("listening");
         }
-      }, 350);
+      }, 500);
     } else {
       button.textContent = "🎙️ Aktifkan perintah suara";
       button.classList.remove("listening");
@@ -183,11 +183,10 @@ async function toggleVoiceRecognition() {
 
   try {
     recognition.start();
+    status.textContent = "Memulai pengenalan suara...";
   } catch (error) {
     voiceActive = false;
-    if (microphoneStream) microphoneStream.getTracks().forEach(track => track.stop());
-    microphoneStream = null;
-    status.textContent = "Tidak dapat memulai pengenalan suara. Pastikan halaman HTTPS dan izin mikrofon aktif.";
+    status.textContent = "Tidak dapat memulai: " + error.name + ". Coba muat ulang halaman.";
     button.textContent = "🎙️ Aktifkan perintah suara";
     button.classList.remove("listening");
   }
