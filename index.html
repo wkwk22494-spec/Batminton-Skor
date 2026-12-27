@@ -17,7 +17,7 @@ header{text-align:center;margin-bottom:22px}h1{font-size:clamp(24px,6vw,34px);ma
 .shuttle-panel h3{font-size:16px;margin:0 0 9px}
 .shuttle-panel button{width:100%;background:#6654b8}
 .shuttle-panel button.active{background:#a43b48}
-.shuttle-status,.shuttle-count{margin-top:8px;text-align:center;font-size:13px;color:#e3edf8;min-height:18px}
+.shuttle-status,.shuttle-count{margin-top:8px;text-align:center;font-size:13px;color:#e3edf8;min-height:18px}.shuttle-tracking{margin-top:6px;text-align:center;font-size:12px;color:#b9d6f5;min-height:18px}
 .shuttle-note{font-size:11px;line-height:1.5;color:var(--muted);margin-top:8px}
 .camera-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:10px}.camera-actions button{background:#167a58}.camera-actions button.stop{background:#596579}.camera-status{margin-top:9px;text-align:center;min-height:18px;color:var(--muted);font-size:13px}.camera-note{font-size:12px;line-height:1.5;color:var(--muted);margin:8px 2px 0}
 .teams{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -56,11 +56,12 @@ button{border:0;border-radius:12px;padding:15px 10px;font-size:16px;font-weight:
   <div class="calibration-info" id="calibrationInfo">Kalibrasi belum dibuat. Aktifkan kamera, lalu geser empat titik ke sudut-sudut lapangan yang terlihat.</div>
   <div class="camera-note">Tahap 2: tandai empat sudut area lapangan pada gambar. Geser titik putih dengan jari. Garis hanya menunjukkan area pilihan dan belum merupakan deteksi AI otomatis.</div>
   <section class="shuttle-panel" aria-label="Deteksi shuttlecock">
-    <h3>🏸 Tahap 3: Deteksi shuttlecock</h3>
+    <h3>🏸 Tahap 4: Pelacakan gerak shuttlecock</h3>
     <button type="button" id="shuttleButton" onclick="toggleShuttleDetection()">Mulai deteksi shuttlecock</button>
     <div class="shuttle-status" id="shuttleStatus" aria-live="polite">Deteksi belum aktif. Aktifkan kamera terlebih dahulu.</div>
     <div class="shuttle-count" id="shuttleCount">Kandidat terdeteksi: 0</div>
-    <div class="shuttle-note">Mode eksperimen: mencari objek kecil, terang, dan bergerak dari perubahan antar-frame. Ini belum model AI shuttlecock terlatih, sehingga pantulan cahaya atau gerakan lain dapat terdeteksi sebagai kandidat.</div>
+    <div class="shuttle-tracking" id="shuttleTracking">Lintasan terlacak: 0</div>
+    <div class="shuttle-note">Tahap 4 menghubungkan kandidat antar-frame menjadi lintasan sementara, memberi ID, dan menggambar jejak gerak. Dasarnya tetap deteksi visual sederhana, bukan model AI shuttlecock terlatih; pantulan cahaya dapat menghasilkan lintasan palsu.</div>
   </section>
 </section>
 <section class="teams" aria-label="Papan skor">
@@ -110,6 +111,8 @@ let shuttleDetectionActive = false;
 let shuttleTimer = null;
 let previousGrayFrame = null;
 let shuttleCandidates = [];
+let shuttleTracks = [];
+let nextShuttleTrackId = 1;
 let shuttleCanvas = null;
 let shuttleContext = null;
 
@@ -147,13 +150,27 @@ function drawCalibration() {
     ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(String(i+1),p.x,p.y);
   });
   // Kandidat shuttlecock ditandai lingkaran oranye.
-  shuttleCandidates.forEach(c => {
+  shuttleTracks.forEach(track => {
+    if (track.points.length > 1) {
+      ctx.beginPath();
+      track.points.forEach((point,index) => {
+        const x=point.x/320*w, y=point.y/180*h;
+        if(index===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      });
+      ctx.strokeStyle = "rgba(255,190,70,0.85)";
+      ctx.lineWidth = Math.max(2,w/300);
+      ctx.stroke();
+    }
+  });
+  shuttleTracks.filter(t => t.missed <= 2).forEach(track => {
+    const c = track.points[track.points.length-1];
+    if (!c) return;
     const x = c.x / 320 * w, y = c.y / 180 * h;
     ctx.beginPath(); ctx.arc(x,y,Math.max(9,w/32),0,Math.PI*2);
     ctx.strokeStyle = "#ff9f1c"; ctx.lineWidth = Math.max(3,w/220); ctx.stroke();
     ctx.fillStyle = "#ff9f1c"; ctx.font = `bold ${Math.max(10,w/42)}px system-ui`;
     ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-    ctx.fillText("KOK?",x,y-Math.max(8,w/40));
+    ctx.fillText("#"+track.id,x,y-Math.max(8,w/40));
   });
   ctx.restore();
 }
@@ -239,11 +256,42 @@ function toggleShuttleDetection() {
   shuttleContext = shuttleCanvas.getContext("2d", {willReadFrequently:true});
   previousGrayFrame = null;
   shuttleCandidates = [];
+  shuttleTracks = [];
+  nextShuttleTrackId = 1;
   shuttleDetectionActive = true;
   button.textContent = "Hentikan deteksi shuttlecock";
   button.classList.add("active");
   status.textContent = "Menganalisis perubahan gambar untuk mencari kandidat kok...";
   detectShuttleFrame();
+}
+
+function updateShuttleTracks(candidates) {
+  const maxDistance = 30; // piksel pada frame analisis 320 x 180
+  const usedTracks = new Set();
+  candidates.forEach(candidate => {
+    let bestTrack = null;
+    let bestDistance = maxDistance;
+    shuttleTracks.forEach(track => {
+      if (usedTracks.has(track.id)) return;
+      const last = track.points[track.points.length - 1];
+      const distance = Math.hypot(candidate.x-last.x, candidate.y-last.y);
+      if (distance < bestDistance) { bestDistance=distance; bestTrack=track; }
+    });
+    if (bestTrack) {
+      bestTrack.points.push({x:candidate.x,y:candidate.y});
+      if (bestTrack.points.length > 12) bestTrack.points.shift();
+      bestTrack.hits++;
+      bestTrack.missed=0;
+      usedTracks.add(bestTrack.id);
+    } else {
+      const track={id:nextShuttleTrackId++,points:[{x:candidate.x,y:candidate.y}],hits:1,missed:0};
+      shuttleTracks.push(track);
+      usedTracks.add(track.id);
+    }
+  });
+  shuttleTracks.forEach(track => { if (!usedTracks.has(track.id)) track.missed++; });
+  // Hapus lintasan yang terlalu lama tidak mendapat pasangan.
+  shuttleTracks = shuttleTracks.filter(track => track.missed <= 3);
 }
 
 function detectShuttleFrame() {
@@ -300,10 +348,13 @@ function detectShuttleFrame() {
           candidates.push({x:(minX+maxX)/2,y:(minY+maxY)/2,area:tail});
         }
       }
-      // Batasi jumlah penanda agar overlay tetap ringan.
+      // Batasi kandidat dan hubungkan ke posisi terdekat pada frame sebelumnya.
       shuttleCandidates = candidates.slice(0,5);
+      updateShuttleTracks(shuttleCandidates);
       document.getElementById("shuttleCount").textContent =
-        "Kandidat terdeteksi: " + shuttleCandidates.length;
+        "Kandidat frame ini: " + shuttleCandidates.length;
+      document.getElementById("shuttleTracking").textContent =
+        "Lintasan terlacak: " + shuttleTracks.filter(t => t.hits >= 2 && t.missed <= 1).length;
       document.getElementById("shuttleStatus").textContent =
         shuttleCandidates.length
           ? "Ada objek kecil terang yang bergerak. Penanda oranye = kandidat, belum terverifikasi sebagai kok."
@@ -325,6 +376,7 @@ function stopShuttleDetection() {
   clearTimeout(shuttleTimer);
   previousGrayFrame = null;
   shuttleCandidates = [];
+  shuttleTracks = [];
   drawCalibration();
   const button=document.getElementById("shuttleButton");
   if(button) {
@@ -334,7 +386,9 @@ function stopShuttleDetection() {
   const status=document.getElementById("shuttleStatus");
   if(status) status.textContent="Deteksi shuttlecock dihentikan.";
   const count=document.getElementById("shuttleCount");
-  if(count) count.textContent="Kandidat terdeteksi: 0";
+  if(count) count.textContent="Kandidat frame ini: 0";
+  const tracking=document.getElementById("shuttleTracking");
+  if(tracking) tracking.textContent="Lintasan terlacak: 0";
 }
 
 async function startCamera() {
