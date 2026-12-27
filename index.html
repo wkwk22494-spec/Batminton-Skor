@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101827">
+<title>Badminton AI Score - Skor Manual</title>
+<style>
+:root{color-scheme:dark;--bg:#101827;--panel:#1c293b;--blue:#3187ff;--red:#f05260;--muted:#a9b8ca}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(160deg,#101827,#17263b);font-family:system-ui,sans-serif;color:#fff;display:flex;justify-content:center;align-items:center;padding:16px}
+main{width:min(100%,680px)}
+header{text-align:center;margin-bottom:22px}h1{font-size:clamp(24px,6vw,34px);margin:0 0 5px}.sub{color:var(--muted);font-size:14px}
+.teams{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.team{background:var(--panel);border:1px solid #40516a;border-radius:18px;padding:18px 12px;text-align:center}
+.team.a{border-top:6px solid var(--blue)}.team.b{border-top:6px solid var(--red)}
+.team h2{font-size:19px;margin:0}.players{font-size:13px;color:var(--muted);margin-top:3px}
+.score{font-size:clamp(76px,22vw,120px);font-weight:850;line-height:1.25;margin:12px 0 16px;font-variant-numeric:tabular-nums}
+button{border:0;border-radius:12px;padding:15px 10px;font-size:16px;font-weight:800;color:#fff;cursor:pointer;touch-action:manipulation}
+.add{width:100%}.a .add{background:var(--blue)}.b .add{background:var(--red)}button:active{filter:brightness(.85);transform:scale(.98)}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.controls button{background:#34465f}.controls .reset{background:#596579}
+.voice-panel{margin-top:16px;padding:14px;background:var(--panel);border:1px solid #40516a;border-radius:16px;text-align:center}.voice-panel button{background:#167a58;width:100%}.voice-panel button.listening{background:#a43b48}.voice-status{font-size:13px;color:var(--muted);margin-top:9px;min-height:20px}.voice-help{font-size:12px;color:var(--muted);margin-top:6px}
+.message{text-align:center;color:var(--muted);font-size:13px;margin-top:16px;min-height:20px}
+@media(max-width:360px){body{padding:10px}.team{padding:14px 8px}.team h2{font-size:16px}.score{font-size:68px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>🏸 BADMINTON AI SCORE</h1><div class="sub">Papan skor manual</div></header>
+<section class="teams" aria-label="Papan skor">
+  <div class="team a"><h2>🔵 TIM A</h2><div class="players">Pemain 1 &amp; 2</div><div class="score" id="scoreA" aria-live="polite">0</div><button class="add" type="button" onclick="addPoint('A')">+1 POIN</button></div>
+  <div class="team b"><h2>🔴 TIM B</h2><div class="players">Pemain 3 &amp; 4</div><div class="score" id="scoreB" aria-live="polite">0</div><button class="add" type="button" onclick="addPoint('B')">+1 POIN</button></div>
+</section>
+<section class="controls" aria-label="Kontrol skor">
+  <button type="button" onclick="undoPoint()">↩ Batalkan poin</button>
+  <button class="reset" type="button" onclick="resetScores()">🔄 Reset skor</button>
+</section>
+<section class="voice-panel" aria-label="Kontrol suara">
+  <button type="button" id="voiceButton" onclick="toggleVoiceRecognition()">🎙️ Aktifkan perintah suara</button>
+  <div class="voice-status" id="voiceStatus" aria-live="polite">Perintah: “poin A” atau “poin B”.</div>
+  <div class="voice-help">Gunakan Chrome Android melalui HTTPS, izinkan mikrofon, dan aktifkan koneksi internet. File yang dibuka langsung dari penyimpanan (file://) dapat ditolak browser.</div>
+</section>
+<div class="message" id="message" aria-live="polite">Tekan +1 POIN untuk menambah skor tim.</div>
+</main>
+<script>
+let scoreA = 0;
+let scoreB = 0;
+const history = [];
+let recognition = null;
+let voiceActive = false;
+let restartingRecognition = false;
+let microphoneStream = null;
+
+function render() {
+  document.getElementById("scoreA").textContent = scoreA;
+  document.getElementById("scoreB").textContent = scoreB;
+}
+
+function addPoint(team, source = "tombol") {
+  history.push([scoreA, scoreB]);
+  if (team === "A") {
+    scoreA++;
+  } else {
+    scoreB++;
+  }
+  render();
+  document.getElementById("message").textContent =
+    "Poin ditambahkan untuk Tim " + team + (source === "suara" ? " melalui perintah suara." : ".");
+}
+
+function undoPoint() {
+  if (!history.length) {
+    document.getElementById("message").textContent =
+      "Belum ada poin yang bisa dibatalkan.";
+    return;
+  }
+  [scoreA, scoreB] = history.pop();
+  render();
+  document.getElementById("message").textContent =
+    "Poin terakhir dibatalkan.";
+}
+
+async function toggleVoiceRecognition() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const status = document.getElementById("voiceStatus");
+  const button = document.getElementById("voiceButton");
+
+  if (!SpeechRecognition) {
+    status.textContent = "Browser ini belum mendukung pengenalan suara. Coba Chrome Android terbaru.";
+    return;
+  }
+
+  if (voiceActive) {
+    voiceActive = false;
+    restartingRecognition = false;
+    if (recognition) recognition.stop();
+    if (microphoneStream) microphoneStream.getTracks().forEach(track => track.stop());
+    microphoneStream = null;
+    button.textContent = "🎙️ Aktifkan perintah suara";
+    button.classList.remove("listening");
+    status.textContent = "Perintah suara dinonaktifkan.";
+    return;
+  }
+
+  // SpeechRecognition umumnya memerlukan secure origin (HTTPS/localhost)
+  // dan izin mikrofon. File yang dibuka langsung dari penyimpanan bisa ditolak.
+  if (!window.isSecureContext) {
+    status.textContent = "Tidak diizinkan: halaman bukan secure context. Buka aplikasi melalui HTTPS, bukan file://.";
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    status.textContent = "Akses mikrofon tidak tersedia di browser ini. Gunakan Chrome Android melalui HTTPS.";
+    return;
+  }
+
+  try {
+    microphoneStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    const reason = err.name === "NotAllowedError" || err.name === "PermissionDeniedError"
+      ? "Izin mikrofon ditolak. Izinkan Mikrofon untuk situs ini di pengaturan Chrome Android."
+      : "Mikrofon gagal dibuka: " + err.name + ". Periksa mikrofon dan izin situs.";
+    status.textContent = reason;
+    return;
+  }
+
+  recognition = new SpeechRecognition();
+  recognition.lang = "id-ID";
+  recognition.continuous = true;
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 3;
+  voiceActive = true;
+
+  recognition.onstart = () => {
+    button.textContent = "⏹️ Matikan perintah suara";
+    button.classList.add("listening");
+    status.textContent = "Mendengarkan. Ucapkan: poin A atau poin B.";
+  };
+
+  recognition.onresult = (event) => {
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      if (!event.results[i].isFinal) continue;
+      const alternatives = Array.from(event.results[i]).map(item => item.transcript.toLowerCase().trim());
+      const phrase = alternatives.join(" ");
+      status.textContent = 'Terdengar: "' + phrase + '"';
+
+      // Hanya perintah eksplisit agar percakapan biasa tidak mengubah skor.
+      if (/\bpoin\s+(tim\s+)?a\b/.test(phrase)) {
+        addPoint("A", "suara");
+        status.textContent = 'Perintah dikenali: poin Tim A. Skor A: ' + scoreA;
+      } else if (/\bpoin\s+(tim\s+)?b\b/.test(phrase)) {
+        addPoint("B", "suara");
+        status.textContent = 'Perintah dikenali: poin Tim B. Skor B: ' + scoreB;
+      } else {
+        status.textContent += ' | Tidak dikenali. Katakan “poin A” atau “poin B”.';
+      }
+    }
+  };
+
+  recognition.onerror = (event) => {
+    status.textContent = "Kesalahan mikrofon/pengenalan suara: " + event.error;
+    if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+      voiceActive = false;
+      if (microphoneStream) microphoneStream.getTracks().forEach(track => track.stop());
+      microphoneStream = null;
+      button.textContent = "🎙️ Aktifkan perintah suara";
+      button.classList.remove("listening");
+    }
+  };
+
+  recognition.onend = () => {
+    if (voiceActive) {
+      // Beberapa browser menghentikan sesi otomatis; mulai ulang selama mode aktif.
+      setTimeout(() => {
+        if (voiceActive && recognition) {
+          try { recognition.start(); } catch (e) { /* sesi mungkin masih ditutup browser */ }
+        }
+      }, 350);
+    } else {
+      button.textContent = "🎙️ Aktifkan perintah suara";
+      button.classList.remove("listening");
+    }
+  };
+
+  try {
+    recognition.start();
+  } catch (error) {
+    voiceActive = false;
+    if (microphoneStream) microphoneStream.getTracks().forEach(track => track.stop());
+    microphoneStream = null;
+    status.textContent = "Tidak dapat memulai pengenalan suara. Pastikan halaman HTTPS dan izin mikrofon aktif.";
+    button.textContent = "🎙️ Aktifkan perintah suara";
+    button.classList.remove("listening");
+  }
+}
+
+function resetScores() {
+  if (!confirm("Yakin ingin mengatur ulang kedua skor ke 0?")) return;
+  scoreA = 0;
+  scoreB = 0;
+  history.length = 0;
+  render();
+  document.getElementById("message").textContent = "Skor berhasil direset.";
+}
+</script>
+</body>
+</html>
