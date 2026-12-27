@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101827">
+<title>Badminton AI Score - Skor Manual</title>
+<style>
+:root{color-scheme:dark;--bg:#101827;--panel:#1c293b;--blue:#3187ff;--red:#f05260;--muted:#a9b8ca}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(160deg,#101827,#17263b);font-family:system-ui,sans-serif;color:#fff;display:flex;justify-content:center;align-items:center;padding:16px}
+main{width:min(100%,680px)}
+header{text-align:center;margin-bottom:22px}h1{font-size:clamp(24px,6vw,34px);margin:0 0 5px}.sub{color:var(--muted);font-size:14px}
+.teams{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.team{background:var(--panel);border:1px solid #40516a;border-radius:18px;padding:18px 12px;text-align:center}
+.team.a{border-top:6px solid var(--blue)}.team.b{border-top:6px solid var(--red)}
+.team h2{font-size:19px;margin:0}.players{font-size:13px;color:var(--muted);margin-top:3px}
+.score{font-size:clamp(76px,22vw,120px);font-weight:850;line-height:1.25;margin:12px 0 16px;font-variant-numeric:tabular-nums}
+button{border:0;border-radius:12px;padding:15px 10px;font-size:16px;font-weight:800;color:#fff;cursor:pointer;touch-action:manipulation}
+.add{width:100%}.a .add{background:var(--blue)}.b .add{background:var(--red)}button:active{filter:brightness(.85);transform:scale(.98)}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.controls button{background:#34465f}.controls .reset{background:#596579}
+.message{text-align:center;color:var(--muted);font-size:13px;margin-top:16px;min-height:20px}
+.screen-panel{margin-top:14px;padding:12px;background:var(--panel);border:1px solid #40516a;border-radius:16px;text-align:center}.screen-panel button{width:100%;background:#43566f}.screen-panel button.active{background:#167a58}.screen-status{margin-top:8px;color:var(--muted);font-size:12px;min-height:18px}
+.voice-panel{margin-top:14px;padding:14px;background:var(--panel);border:1px solid #40516a;border-radius:16px}.voice-panel button{width:100%;background:#167a58}.voice-panel button.listening{background:#a43b48}.voice-status{margin-top:9px;min-height:20px;text-align:center;color:var(--muted);font-size:13px}.voice-help{margin-top:8px;color:var(--muted);font-size:12px;line-height:1.5}.voice-commands{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;color:var(--muted)}.voice-commands span{background:#26364b;padding:7px;border-radius:8px;text-align:center}
+@media(max-width:360px){body{padding:10px}.team{padding:14px 8px}.team h2{font-size:16px}.score{font-size:68px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>🏸 BADMINTON AI SCORE</h1><div class="sub">Papan skor manual dan suara</div></header>
+<section class="teams" aria-label="Papan skor">
+  <div class="team a"><h2>🔵 TIM A</h2><div class="players">Pemain 1 &amp; 2</div><div class="score" id="scoreA" aria-live="polite">0</div><button class="add" type="button" onclick="addPoint('A')">+1 POIN</button></div>
+  <div class="team b"><h2>🔴 TIM B</h2><div class="players">Pemain 3 &amp; 4</div><div class="score" id="scoreB" aria-live="polite">0</div><button class="add" type="button" onclick="addPoint('B')">+1 POIN</button></div>
+</section>
+<section class="controls" aria-label="Kontrol skor">
+  <button type="button" onclick="undoPoint()">↩ Batalkan poin</button>
+  <button class="reset" type="button" onclick="resetScores()">🔄 Reset skor</button>
+</section>
+<section class="screen-panel" aria-label="Pengaturan layar">
+  <button type="button" id="wakeButton" onclick="toggleWakeLock()">☀️ Jaga layar tetap menyala: Mati</button>
+  <div class="screen-status" id="wakeStatus" aria-live="polite">Aktifkan agar layar tidak tidur saat papan skor ditampilkan.</div>
+</section>
+<section class="voice-panel" aria-label="Kontrol suara">
+  <button type="button" id="voiceButton" onclick="toggleVoice()">🎙️ Aktifkan perintah suara</button>
+  <div class="voice-status" id="voiceStatus" aria-live="polite">Mode suara mati.</div>
+  <div class="voice-commands">
+    <span>“Skor biru” → Tim A +1</span><span>“Skor merah” → Tim B +1</span>
+    <span>“Batalkan skor”</span><span>“Koreksi biru / merah”</span>
+    <span>“Ulangi skor”</span><span>“Mode suara mati”</span>
+  </div>
+  <div class="voice-help">Perintah hanya dijalankan jika frasa cocok secara jelas. Satu hasil ucapan hanya menjalankan satu tindakan. Gunakan Chrome Android melalui HTTPS dan koneksi internet.</div>
+</section>
+<div class="message" id="message" aria-live="polite">Tekan +1 POIN untuk menambah skor tim.</div>
+</main>
+<script>
+let scoreA = 0;
+let scoreB = 0;
+const history = [];
+let recognition = null;
+let voiceActive = false;
+let restartTimer = null;
+let lastCommandAt = 0;
+let lastCommandKey = "";
+let wakeLock = null;
+let keepScreenAwake = false;
+
+async function requestWakeLock() {
+  const status = document.getElementById("wakeStatus");
+  const button = document.getElementById("wakeButton");
+  if (!keepScreenAwake) return;
+  if (!("wakeLock" in navigator)) {
+    status.textContent = "Browser ini belum mendukung Screen Wake Lock. Gunakan Chrome Android terbaru.";
+    keepScreenAwake = false;
+    button.textContent = "☀️ Jaga layar tetap menyala: Mati";
+    button.classList.remove("active");
+    return;
+  }
+  if (document.visibilityState !== "visible") {
+    status.textContent = "Layar akan dijaga tetap aktif saat halaman kembali terlihat.";
+    return;
+  }
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+    button.textContent = "☀️ Jaga layar tetap menyala: Aktif";
+    button.classList.add("active");
+    status.textContent = "Layar dijaga tetap menyala selama halaman terlihat.";
+    wakeLock.addEventListener("release", () => {
+      wakeLock = null;
+      if (keepScreenAwake && document.visibilityState === "visible") {
+        status.textContent = "Kunci layar dilepas sistem. Mencoba mengaktifkan kembali…";
+      }
+    });
+  } catch (error) {
+    wakeLock = null;
+    keepScreenAwake = false;
+    button.textContent = "☀️ Jaga layar tetap menyala: Mati";
+    button.classList.remove("active");
+    status.textContent = "Tidak dapat mengunci layar: " + error.name + ". Periksa mode hemat daya dan izin browser.";
+  }
+}
+
+async function toggleWakeLock() {
+  const button = document.getElementById("wakeButton");
+  const status = document.getElementById("wakeStatus");
+  if (keepScreenAwake) {
+    keepScreenAwake = false;
+    if (wakeLock) { try { await wakeLock.release(); } catch (e) {} }
+    wakeLock = null;
+    button.textContent = "☀️ Jaga layar tetap menyala: Mati";
+    button.classList.remove("active");
+    status.textContent = "Fitur penjaga layar dimatikan.";
+    return;
+  }
+  if (!window.isSecureContext) {
+    status.textContent = "Fitur ini memerlukan halaman HTTPS.";
+    return;
+  }
+  keepScreenAwake = true;
+  await requestWakeLock();
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && keepScreenAwake && !wakeLock) {
+    requestWakeLock();
+  }
+});
+
+function render() {
+  document.getElementById("scoreA").textContent = scoreA;
+  document.getElementById("scoreB").textContent = scoreB;
+}
+
+function addPoint(team, source = "manual") {
+  history.push([scoreA, scoreB]);
+  if (team === "A") {
+    scoreA++;
+  } else {
+    scoreB++;
+  }
+  render();
+  document.getElementById("message").textContent =
+    "Poin ditambahkan untuk Tim " + team + (source === "suara" ? " melalui suara." : ".");
+}
+
+function undoPoint() {
+  if (!history.length) {
+    document.getElementById("message").textContent =
+      "Belum ada poin yang bisa dibatalkan.";
+    return;
+  }
+  [scoreA, scoreB] = history.pop();
+  render();
+  document.getElementById("message").textContent =
+    "Poin terakhir dibatalkan.";
+}
+
+function normalizeSpeech(text) {
+  return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function speakScore() {
+  if (!("speechSynthesis" in window)) return;
+  speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(`Skor biru ${scoreA}, skor merah ${scoreB}`);
+  utterance.lang = "id-ID";
+  speechSynthesis.speak(utterance);
+}
+
+function runVoiceCommand(raw) {
+  const phrase = normalizeSpeech(raw);
+  const status = document.getElementById("voiceStatus");
+  let command = "";
+
+  // Sengaja memakai frasa utuh, bukan sekadar mencari huruf A/B di kalimat.
+  if (/^(skor|poin) biru$/.test(phrase)) command = "A";
+  else if (/^(skor|poin) merah$/.test(phrase)) command = "B";
+  else if (/^(batalkan skor|undo skor)$/.test(phrase)) command = "UNDO";
+  else if (/^koreksi biru$/.test(phrase)) command = "CORRECT_A";
+  else if (/^koreksi merah$/.test(phrase)) command = "CORRECT_B";
+  else if (/^(ulangi skor|baca skor)$/.test(phrase)) command = "READ";
+  else if (/^mode suara mati$/.test(phrase)) command = "OFF";
+  else {
+    status.textContent = `Terdengar: “${raw}”. Tidak cocok dengan perintah.`;
+    return;
+  }
+
+  const now = Date.now();
+  if (now - lastCommandAt < 1300 || (command === lastCommandKey && now - lastCommandAt < 2200)) {
+    status.textContent = "Perintah duplikat diabaikan.";
+    return;
+  }
+  lastCommandAt = now;
+  lastCommandKey = command;
+
+  if (command === "A" || command === "B") {
+    addPoint(command, "suara");
+    status.textContent = `Diterima: skor ${command === "A" ? "biru" : "merah"}.`;
+  } else if (command === "UNDO") {
+    undoPoint();
+    status.textContent = "Perintah batalkan skor diproses.";
+  } else if (command === "CORRECT_A" || command === "CORRECT_B") {
+    const team = command === "CORRECT_A" ? "A" : "B";
+    if ((team === "A" ? scoreA : scoreB) <= 0) {
+      status.textContent = `Skor Tim ${team} sudah 0, tidak bisa dikurangi.`;
+      return;
+    }
+    history.push([scoreA, scoreB]);
+    if (team === "A") scoreA--; else scoreB--;
+    render();
+    document.getElementById("message").textContent = `Skor Tim ${team} dikoreksi (-1).`;
+    status.textContent = `Koreksi Tim ${team} berhasil.`;
+  } else if (command === "READ") {
+    speakScore();
+    status.textContent = "Membacakan skor.";
+  } else if (command === "OFF") {
+    stopVoice("Perintah suara dimatikan melalui suara.");
+  }
+}
+
+function stopVoice(message = "Perintah suara dinonaktifkan.") {
+  voiceActive = false;
+  clearTimeout(restartTimer);
+  if (recognition) {
+    recognition.onend = null;
+    try { recognition.stop(); } catch (e) {}
+  }
+  document.getElementById("voiceButton").textContent = "🎙️ Aktifkan perintah suara";
+  document.getElementById("voiceButton").classList.remove("listening");
+  document.getElementById("voiceStatus").textContent = message;
+}
+
+function toggleVoice() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const button = document.getElementById("voiceButton");
+  const status = document.getElementById("voiceStatus");
+  if (voiceActive) { stopVoice(); return; }
+  if (!SpeechRecognition) {
+    status.textContent = "Browser tidak mendukung Speech Recognition. Gunakan Chrome Android terbaru.";
+    return;
+  }
+  if (!window.isSecureContext) {
+    status.textContent = "Halaman harus dibuka melalui HTTPS.";
+    return;
+  }
+  recognition = new SpeechRecognition();
+  recognition.lang = "id-ID";
+  recognition.continuous = true;
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 3;
+  voiceActive = true;
+  recognition.onstart = () => {
+    button.textContent = "⏹️ Matikan perintah suara";
+    button.classList.add("listening");
+    status.textContent = "Mendengarkan perintah suara.";
+  };
+  recognition.onresult = (event) => {
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const result = event.results[i];
+      if (!result.isFinal) continue;
+      // Pilih alternatif pertama yang cocok; satu event hanya boleh menjalankan satu perintah.
+      const alternatives = Array.from(result).map(x => x.transcript);
+      const known = alternatives.find(text => {
+        const p = normalizeSpeech(text);
+        return /^(skor|poin) (biru|merah)$|^(batalkan skor|undo skor|koreksi (biru|merah)|ulangi skor|baca skor|mode suara mati)$/.test(p);
+      });
+      runVoiceCommand(known || alternatives[0] || "");
+    }
+  };
+  recognition.onerror = (event) => {
+    status.textContent = `Pengenalan suara gagal: ${event.error}. Periksa izin mikrofon, koneksi internet, dan layanan pengenalan suara.`;
+    if (["not-allowed", "service-not-allowed", "audio-capture"].includes(event.error)) stopVoice(status.textContent);
+  };
+  recognition.onend = () => {
+    if (!voiceActive) return;
+    clearTimeout(restartTimer);
+    restartTimer = setTimeout(() => {
+      if (!voiceActive) return;
+      try { recognition.start(); }
+      catch (e) { stopVoice("Sesi suara berhenti. Tekan tombol untuk mengaktifkan lagi."); }
+    }, 600);
+  };
+  try { recognition.start(); status.textContent = "Memulai pengenalan suara..."; }
+  catch (e) { stopVoice(`Tidak dapat memulai pengenalan suara: ${e.name}.`); }
+}
+
+function resetScores() {
+  if (!confirm("Yakin ingin mengatur ulang kedua skor ke 0?")) return;
+  scoreA = 0;
+  scoreB = 0;
+  history.length = 0;
+  render();
+  document.getElementById("message").textContent = "Skor berhasil direset.";
+}
+</script>
+</body>
+</html>
