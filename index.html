@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#101827">
-<title>Badminton AI Score - Kamera</title>
+<title>Badminton AI Score - Verifikasi Shuttlecock</title>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
 <style>
 :root{color-scheme:dark;--bg:#101827;--panel:#1c293b;--blue:#3187ff;--red:#f05260;--muted:#a9b8ca}
 *{box-sizing:border-box}
@@ -55,13 +56,14 @@ button{border:0;border-radius:12px;padding:15px 10px;font-size:16px;font-weight:
   </div>
   <div class="calibration-info" id="calibrationInfo">Kalibrasi belum dibuat. Aktifkan kamera, lalu geser empat titik ke sudut-sudut lapangan yang terlihat.</div>
   <div class="camera-note">Tahap 2: tandai empat sudut area lapangan pada gambar. Geser titik putih dengan jari. Garis hanya menunjukkan area pilihan dan belum merupakan deteksi AI otomatis.</div>
-  <section class="shuttle-panel" aria-label="Deteksi shuttlecock">
-    <h3>🏸 Tahap 4: Pelacakan gerak shuttlecock</h3>
-    <button type="button" id="shuttleButton" onclick="toggleShuttleDetection()">Mulai deteksi shuttlecock</button>
-    <div class="shuttle-status" id="shuttleStatus" aria-live="polite">Deteksi belum aktif. Aktifkan kamera terlebih dahulu.</div>
-    <div class="shuttle-count" id="shuttleCount">Kandidat terdeteksi: 0</div>
-    <div class="shuttle-tracking" id="shuttleTracking">Lintasan terlacak: 0</div>
-    <div class="shuttle-note">Tahap 4 menghubungkan kandidat antar-frame menjadi lintasan sementara, memberi ID, dan menggambar jejak gerak. Dasarnya tetap deteksi visual sederhana, bukan model AI shuttlecock terlatih; pantulan cahaya dapat menghasilkan lintasan palsu.</div>
+  <section class="shuttle-panel" aria-label="Deteksi dan verifikasi shuttlecock">
+    <h3>🏸 Tahap 5: AI shuttlecock + verifikasi</h3>
+    <button type="button" id="loadModelButton" onclick="loadShuttleModel()">Muat model AI shuttlecock</button>
+    <button type="button" id="shuttleButton" onclick="toggleShuttleDetection()" style="margin-top:8px" disabled>Mulai verifikasi kok</button>
+    <div class="shuttle-status" id="shuttleStatus" aria-live="polite">Model belum dimuat. Letakkan berkas model terlatih di folder model/.</div>
+    <div class="shuttle-count" id="shuttleCount">Deteksi: 0</div>
+    <div class="shuttle-tracking" id="shuttleTracking">Status verifikasi: BELUM DIMULAI</div>
+    <div class="shuttle-note" id="shuttleNote">Sistem membutuhkan model TensorFlow.js khusus shuttlecock pada <b>model/model.json</b>. Model harus menerima input RGB 320×320 bernilai 0–1 dan menghasilkan baris [x1,y1,x2,y2,confidence,classId] dengan koordinat 0–1 serta classId 0 untuk shuttlecock. Belum ada model terlatih atau dataset yang disertakan.</div>
   </section>
 </section>
 <section class="teams" aria-label="Papan skor">
@@ -109,12 +111,19 @@ let draggingPoint = -1;
 let calibrationSaved = false;
 let shuttleDetectionActive = false;
 let shuttleTimer = null;
-let previousGrayFrame = null;
-let shuttleCandidates = [];
-let shuttleTracks = [];
-let nextShuttleTrackId = 1;
+let shuttleModel = null;
+let shuttleModelLoading = false;
+let shuttleLastSeenAt = 0;
+let shuttleStableHits = 0;
+let shuttleVerified = false;
+let shuttleLastBox = null;
+let shuttleVerificationStart = 0;
 let shuttleCanvas = null;
 let shuttleContext = null;
+const MODEL_URL = "model/model.json";
+const MODEL_INPUT_SIZE = 320;
+const SHUTTLE_CLASS_ID = 0;
+const SHUTTLE_CONFIDENCE = 0.65;
 
 
 function setupCalibrationCanvas() {
@@ -149,29 +158,18 @@ function drawCalibration() {
     ctx.fillStyle = "#101827"; ctx.font = `bold ${Math.max(12,w/38)}px system-ui`;
     ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(String(i+1),p.x,p.y);
   });
-  // Kandidat shuttlecock ditandai lingkaran oranye.
-  shuttleTracks.forEach(track => {
-    if (track.points.length > 1) {
-      ctx.beginPath();
-      track.points.forEach((point,index) => {
-        const x=point.x/320*w, y=point.y/180*h;
-        if(index===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
-      });
-      ctx.strokeStyle = "rgba(255,190,70,0.85)";
-      ctx.lineWidth = Math.max(2,w/300);
-      ctx.stroke();
-    }
-  });
-  shuttleTracks.filter(t => t.missed <= 2).forEach(track => {
-    const c = track.points[track.points.length-1];
-    if (!c) return;
-    const x = c.x / 320 * w, y = c.y / 180 * h;
-    ctx.beginPath(); ctx.arc(x,y,Math.max(9,w/32),0,Math.PI*2);
-    ctx.strokeStyle = "#ff9f1c"; ctx.lineWidth = Math.max(3,w/220); ctx.stroke();
-    ctx.fillStyle = "#ff9f1c"; ctx.font = `bold ${Math.max(10,w/42)}px system-ui`;
-    ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-    ctx.fillText("#"+track.id,x,y-Math.max(8,w/40));
-  });
+  // Kotak deteksi model dan status verifikasi.
+  if (shuttleLastBox) {
+    const b=shuttleLastBox;
+    const x=b.x1*w, y=b.y1*h, bw=(b.x2-b.x1)*w, bh=(b.y2-b.y1)*h;
+    ctx.strokeStyle=shuttleVerified ? "#39e6a0" : "#ffb020";
+    ctx.lineWidth=Math.max(3,w/220);
+    ctx.strokeRect(x,y,bw,bh);
+    ctx.fillStyle=shuttleVerified ? "#39e6a0" : "#ffb020";
+    ctx.font=`bold ${Math.max(11,w/42)}px system-ui`;
+    ctx.textAlign="left"; ctx.textBaseline="bottom";
+    ctx.fillText(`KOK ${(b.score*100).toFixed(0)}%`,x,Math.max(14,y-3));
+  }
   ctx.restore();
 }
 
@@ -239,156 +237,140 @@ try {
 requestAnimationFrame(setupCalibrationCanvas);
 
 
-function toggleShuttleDetection() {
-  const button = document.getElementById("shuttleButton");
-  const status = document.getElementById("shuttleStatus");
-  if (shuttleDetectionActive) {
-    stopShuttleDetection();
+async function loadShuttleModel() {
+  const status=document.getElementById("shuttleStatus");
+  const loadButton=document.getElementById("loadModelButton");
+  if (shuttleModel || shuttleModelLoading) return;
+  if (!window.tf) {
+    status.textContent="TensorFlow.js gagal dimuat. Periksa koneksi internet lalu muat ulang halaman.";
     return;
   }
-  if (!cameraStream || !document.getElementById("cameraPreview").videoWidth) {
-    status.textContent = "Aktifkan kamera dan tunggu video tampil terlebih dahulu.";
-    return;
-  }
-  shuttleCanvas = document.createElement("canvas");
-  shuttleCanvas.width = 320;
-  shuttleCanvas.height = 180;
-  shuttleContext = shuttleCanvas.getContext("2d", {willReadFrequently:true});
-  previousGrayFrame = null;
-  shuttleCandidates = [];
-  shuttleTracks = [];
-  nextShuttleTrackId = 1;
-  shuttleDetectionActive = true;
-  button.textContent = "Hentikan deteksi shuttlecock";
-  button.classList.add("active");
-  status.textContent = "Menganalisis perubahan gambar untuk mencari kandidat kok...";
-  detectShuttleFrame();
-}
-
-function updateShuttleTracks(candidates) {
-  const maxDistance = 30; // piksel pada frame analisis 320 x 180
-  const usedTracks = new Set();
-  candidates.forEach(candidate => {
-    let bestTrack = null;
-    let bestDistance = maxDistance;
-    shuttleTracks.forEach(track => {
-      if (usedTracks.has(track.id)) return;
-      const last = track.points[track.points.length - 1];
-      const distance = Math.hypot(candidate.x-last.x, candidate.y-last.y);
-      if (distance < bestDistance) { bestDistance=distance; bestTrack=track; }
-    });
-    if (bestTrack) {
-      bestTrack.points.push({x:candidate.x,y:candidate.y});
-      if (bestTrack.points.length > 12) bestTrack.points.shift();
-      bestTrack.hits++;
-      bestTrack.missed=0;
-      usedTracks.add(bestTrack.id);
-    } else {
-      const track={id:nextShuttleTrackId++,points:[{x:candidate.x,y:candidate.y}],hits:1,missed:0};
-      shuttleTracks.push(track);
-      usedTracks.add(track.id);
-    }
-  });
-  shuttleTracks.forEach(track => { if (!usedTracks.has(track.id)) track.missed++; });
-  // Hapus lintasan yang terlalu lama tidak mendapat pasangan.
-  shuttleTracks = shuttleTracks.filter(track => track.missed <= 3);
-}
-
-function detectShuttleFrame() {
-  if (!shuttleDetectionActive) return;
-  const video = document.getElementById("cameraPreview");
-  if (!cameraStream || video.readyState < 2) {
-    shuttleTimer = setTimeout(detectShuttleFrame, 250);
-    return;
-  }
-
+  shuttleModelLoading=true;
+  loadButton.disabled=true;
+  status.textContent="Memuat model khusus shuttlecock...";
   try {
-    shuttleContext.drawImage(video, 0, 0, 320, 180);
-    const frame = shuttleContext.getImageData(0, 0, 320, 180);
-    const data = frame.data;
-    const gray = new Uint8Array(320 * 180);
-    for (let i=0,p=0; i<data.length; i+=4,p++) {
-      gray[p] = (data[i]*0.299 + data[i+1]*0.587 + data[i+2]*0.114);
-    }
-
-    if (previousGrayFrame) {
-      const width=320, height=180;
-      const mask = new Uint8Array(width*height);
-      // Piksel harus cukup terang dan berubah nyata dibanding frame sebelumnya.
-      for (let y=2; y<height-2; y++) {
-        for (let x=2; x<width-2; x++) {
-          const i=y*width+x;
-          if (gray[i] > 165 && Math.abs(gray[i]-previousGrayFrame[i]) > 38) {
-            mask[i]=1;
-          }
-        }
-      }
-
-      const visited = new Uint8Array(width*height);
-      const candidates=[];
-      const queue = new Int32Array(width*height);
-      for (let i=0; i<mask.length; i++) {
-        if (!mask[i] || visited[i]) continue;
-        let head=0,tail=0,minX=width,minY=height,maxX=0,maxY=0;
-        visited[i]=1; queue[tail++]=i;
-        while(head<tail) {
-          const k=queue[head++], x=k%width, y=(k/width)|0;
-          minX=Math.min(minX,x); maxX=Math.max(maxX,x);
-          minY=Math.min(minY,y); maxY=Math.max(maxY,y);
-          for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) {
-            const nx=x+dx,ny=y+dy;
-            if(nx<1||ny<1||nx>=width-1||ny>=height-1) continue;
-            const ni=ny*width+nx;
-            if(mask[ni]&&!visited[ni]) {visited[ni]=1;queue[tail++]=ni;}
-          }
-        }
-        const bw=maxX-minX+1,bh=maxY-minY+1;
-        // Saring gumpalan besar seperti pemain atau perubahan cahaya luas.
-        if(tail>=2 && tail<=42 && bw<=12 && bh<=12) {
-          candidates.push({x:(minX+maxX)/2,y:(minY+maxY)/2,area:tail});
-        }
-      }
-      // Batasi kandidat dan hubungkan ke posisi terdekat pada frame sebelumnya.
-      shuttleCandidates = candidates.slice(0,5);
-      updateShuttleTracks(shuttleCandidates);
-      document.getElementById("shuttleCount").textContent =
-        "Kandidat frame ini: " + shuttleCandidates.length;
-      document.getElementById("shuttleTracking").textContent =
-        "Lintasan terlacak: " + shuttleTracks.filter(t => t.hits >= 2 && t.missed <= 1).length;
-      document.getElementById("shuttleStatus").textContent =
-        shuttleCandidates.length
-          ? "Ada objek kecil terang yang bergerak. Penanda oranye = kandidat, belum terverifikasi sebagai kok."
-          : "Belum ada kandidat. Pastikan kok terlihat dan pencahayaan cukup.";
-      drawCalibration();
-    } else {
-      document.getElementById("shuttleStatus").textContent = "Mengambil frame awal...";
-    }
-    previousGrayFrame = gray;
+    await tf.ready();
+    try { shuttleModel=await tf.loadGraphModel(MODEL_URL); }
+    catch (graphError) { shuttleModel=await tf.loadLayersModel(MODEL_URL); }
+    document.getElementById("shuttleButton").disabled=false;
+    status.textContent="Model berhasil dimuat. Aktifkan kamera, lalu mulai verifikasi.";
+    document.getElementById("shuttleNote").textContent="Model dimuat dari model/model.json. Verifikasi memerlukan deteksi shuttlecock dengan confidence minimal 65%, kotak objek tidak menyentuh batas frame, dan deteksi stabil selama minimal 1,5 detik.";
   } catch(error) {
-    document.getElementById("shuttleStatus").textContent =
-      "Analisis gambar gagal: " + (error.message || error.name);
+    shuttleModel=null;
+    loadButton.disabled=false;
+    status.textContent="Model tidak ditemukan atau formatnya tidak cocok: "+(error.message||error.name)+". Pastikan model/model.json dan file bobotnya sudah diunggah.";
+  } finally { shuttleModelLoading=false; }
+}
+
+function resetShuttleVerification(message="Verifikasi belum berhasil.") {
+  shuttleVerified=false;
+  shuttleStableHits=0;
+  shuttleLastSeenAt=0;
+  shuttleVerificationStart=0;
+  shuttleLastBox=null;
+  document.getElementById("shuttleTracking").textContent="Status verifikasi: BELUM TERVERIFIKASI";
+  document.getElementById("shuttleStatus").textContent=message;
+  drawCalibration();
+}
+
+function toggleShuttleDetection() {
+  if (shuttleDetectionActive) { stopShuttleDetection(); return; }
+  const status=document.getElementById("shuttleStatus");
+  if (!shuttleModel) { status.textContent="Muat model AI terlebih dahulu."; return; }
+  const video=document.getElementById("cameraPreview");
+  if (!cameraStream || !video.videoWidth) { status.textContent="Aktifkan kamera depan terlebih dahulu."; return; }
+  shuttleCanvas=document.createElement("canvas");
+  shuttleCanvas.width=MODEL_INPUT_SIZE; shuttleCanvas.height=MODEL_INPUT_SIZE;
+  shuttleContext=shuttleCanvas.getContext("2d",{willReadFrequently:true});
+  shuttleDetectionActive=true;
+  resetShuttleVerification("Arahkan kok ke kamera. Pastikan seluruh kok berada di dalam frame.");
+  const button=document.getElementById("shuttleButton");
+  button.textContent="Hentikan verifikasi"; button.classList.add("active");
+  runShuttleModelFrame();
+}
+
+async function inferShuttle(video) {
+  const input=tf.tidy(()=>tf.browser.fromPixels(video)
+    .resizeBilinear([MODEL_INPUT_SIZE,MODEL_INPUT_SIZE])
+    .toFloat().div(255).expandDims(0));
+  let output;
+  try {
+    output = shuttleModel.executeAsync ? await shuttleModel.executeAsync(input) : shuttleModel.predict(input);
+    const tensor=Array.isArray(output)?output[0]:(output instanceof tf.Tensor?output:Object.values(output)[0]);
+    const values=await tensor.data();
+    const shape=tensor.shape;
+    const last=shape[shape.length-1];
+    if(last!==6) throw new Error("Output model harus berisi 6 nilai per deteksi: x1,y1,x2,y2,confidence,classId.");
+    let best=null;
+    for(let i=0;i+5<values.length;i+=6) {
+      const [x1,y1,x2,y2,score,classId]=Array.from(values.slice(i,i+6));
+      if(classId!==SHUTTLE_CLASS_ID || score<SHUTTLE_CONFIDENCE) continue;
+      if(![x1,y1,x2,y2,score].every(Number.isFinite)) continue;
+      if(x2<=x1||y2<=y1) continue;
+      if(!best||score>best.score) best={x1,y1,x2,y2,score};
+    }
+    return best;
+  } finally {
+    input.dispose();
+    if(output) {
+      const outs=Array.isArray(output)?output:Object.values(output);
+      outs.forEach(t=>{if(t&&typeof t.dispose==="function")t.dispose();});
+    }
   }
-  if (shuttleDetectionActive) shuttleTimer = setTimeout(detectShuttleFrame, 110);
+}
+
+async function runShuttleModelFrame() {
+  if(!shuttleDetectionActive) return;
+  const video=document.getElementById("cameraPreview");
+  try {
+    const detection=await inferShuttle(video);
+    const now=performance.now();
+    if(detection) {
+      // Tolak kotak yang menyentuh tepi atau keluar dari batas gambar.
+      const margin=0.025;
+      const fullyInside=detection.x1>=margin && detection.y1>=margin && detection.x2<=1-margin && detection.y2<=1-margin;
+      if(!fullyInside) {
+        resetShuttleVerification("KOK TERLALU DEKAT TEPI / OUT FRAME. Posisikan seluruh kok di tengah kamera.");
+        document.getElementById("shuttleCount").textContent="Deteksi model: ditemukan, tetapi melewati batas aman frame.";
+      } else {
+        if(shuttleLastSeenAt && now-shuttleLastSeenAt<450) shuttleStableHits++;
+        else shuttleStableHits=1;
+        shuttleLastSeenAt=now;
+        shuttleLastBox=detection;
+        if(shuttleStableHits===1) shuttleVerificationStart=now;
+        const duration=now-shuttleVerificationStart;
+        document.getElementById("shuttleCount").textContent=`Kok terdeteksi: ${(detection.score*100).toFixed(1)}% | hit stabil: ${shuttleStableHits}`;
+        if(shuttleStableHits>=8 && duration>=1500) {
+          shuttleVerified=true;
+          document.getElementById("shuttleTracking").textContent="Status verifikasi: KOK TERVERIFIKASI ✓";
+          document.getElementById("shuttleStatus").textContent="Verifikasi berhasil. Kok terdeteksi stabil dan berada di dalam frame.";
+        } else {
+          shuttleVerified=false;
+          document.getElementById("shuttleTracking").textContent=`Status verifikasi: MEMERIKSA (${Math.min(100,Math.round(duration/1500*100))}%)`;
+          document.getElementById("shuttleStatus").textContent="Kok terdeteksi. Pertahankan seluruh kok di dalam frame sampai verifikasi selesai.";
+        }
+        drawCalibration();
+      }
+    } else {
+      document.getElementById("shuttleCount").textContent="Kok tidak terdeteksi oleh model.";
+      if(shuttleLastSeenAt && now-shuttleLastSeenAt>450) {
+        resetShuttleVerification("KOK HILANG / OUT FRAME. Verifikasi direset; arahkan kembali kok ke kamera.");
+        shuttleVerificationStart=0;
+      }
+    }
+  } catch(error) {
+    document.getElementById("shuttleStatus").textContent="Inferensi model gagal: "+(error.message||error.name);
+  }
+  if(shuttleDetectionActive) shuttleTimer=setTimeout(runShuttleModelFrame,120);
 }
 
 function stopShuttleDetection() {
-  shuttleDetectionActive = false;
+  shuttleDetectionActive=false;
   clearTimeout(shuttleTimer);
-  previousGrayFrame = null;
-  shuttleCandidates = [];
-  shuttleTracks = [];
-  drawCalibration();
+  shuttleVerificationStart=0;
+  resetShuttleVerification("Verifikasi dihentikan.");
   const button=document.getElementById("shuttleButton");
-  if(button) {
-    button.textContent="Mulai deteksi shuttlecock";
-    button.classList.remove("active");
-  }
-  const status=document.getElementById("shuttleStatus");
-  if(status) status.textContent="Deteksi shuttlecock dihentikan.";
-  const count=document.getElementById("shuttleCount");
-  if(count) count.textContent="Kandidat frame ini: 0";
-  const tracking=document.getElementById("shuttleTracking");
-  if(tracking) tracking.textContent="Lintasan terlacak: 0";
+  if(button){button.textContent="Mulai verifikasi kok";button.classList.remove("active");}
 }
 
 async function startCamera() {
