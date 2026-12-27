@@ -12,7 +12,7 @@ body{margin:0;min-height:100vh;background:linear-gradient(160deg,#101827,#17263b
 main{width:min(100%,680px)}
 header{text-align:center;margin-bottom:22px}h1{font-size:clamp(24px,6vw,34px);margin:0 0 5px}.sub{color:var(--muted);font-size:14px}
 .camera-panel{margin:0 0 14px;padding:14px;background:var(--panel);border:1px solid #40516a;border-radius:16px}
-.camera-preview{width:100%;aspect-ratio:16/9;background:#080d15;border-radius:12px;display:block;object-fit:contain}
+.camera-stage{position:relative;width:100%;aspect-ratio:16/9;background:#080d15;border-radius:12px;overflow:hidden;transform:rotate(180deg);touch-action:none}.camera-preview{width:100%;height:100%;background:#080d15;display:block;object-fit:contain}.calibration-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}.calibration-tools{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.calibration-tools button{background:#43566f;font-size:14px;padding:12px 8px}.calibration-info{margin-top:9px;color:var(--muted);font-size:12px;line-height:1.5;text-align:center}
 .camera-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:10px}.camera-actions button{background:#167a58}.camera-actions button.stop{background:#596579}.camera-status{margin-top:9px;text-align:center;min-height:18px;color:var(--muted);font-size:13px}.camera-note{font-size:12px;line-height:1.5;color:var(--muted);margin:8px 2px 0}
 .teams{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .team{background:var(--panel);border:1px solid #40516a;border-radius:18px;padding:18px 12px;text-align:center}
@@ -32,13 +32,23 @@ button{border:0;border-radius:12px;padding:15px 10px;font-size:16px;font-weight:
 <main>
 <header><h1>🏸 BADMINTON AI SCORE</h1><div class="sub">Kamera langsung + papan skor</div></header>
 <section class="camera-panel" aria-label="Kamera pertandingan">
-  <video id="cameraPreview" class="camera-preview" autoplay playsinline muted></video>
+  <div class="camera-stage" id="cameraStage">
+    <video id="cameraPreview" class="camera-preview" autoplay playsinline muted></video>
+    <canvas id="calibrationCanvas" class="calibration-canvas" aria-label="Area kalibrasi lapangan"></canvas>
+  </div>
   <div class="camera-actions">
     <button type="button" id="startCameraButton" onclick="startCamera()">📷 Aktifkan kamera</button>
     <button type="button" id="stopCameraButton" class="stop" onclick="stopCamera()" disabled>⏹ Hentikan kamera</button>
   </div>
   <div class="camera-status" id="cameraStatus" aria-live="polite">Kamera belum diaktifkan.</div>
-  <div class="camera-note">Gunakan kamera belakang dan atur posisi HP agar seluruh lapangan terlihat. Tahap ini hanya menampilkan video langsung; AI belum melakukan deteksi objek.</div>
+  <div class="calibration-tools">
+    <button type="button" id="resetCalibrationButton" onclick="resetCalibration()">↺ Atur ulang titik</button>
+    <button type="button" id="toggleLinesButton" onclick="toggleCalibrationLines()">Sembunyikan garis</button>
+    <button type="button" id="saveCalibrationButton" onclick="saveCalibration()">💾 Simpan kalibrasi</button>
+    <button type="button" onclick="clearCalibration()">Hapus kalibrasi</button>
+  </div>
+  <div class="calibration-info" id="calibrationInfo">Kalibrasi belum dibuat. Aktifkan kamera, lalu geser empat titik ke sudut-sudut lapangan yang terlihat.</div>
+  <div class="camera-note">Tahap 2: tandai empat sudut area lapangan pada gambar. Geser titik putih dengan jari. Garis hanya menunjukkan area pilihan dan belum merupakan deteksi AI otomatis.</div>
 </section>
 <section class="teams" aria-label="Papan skor">
   <div class="team a"><h2>🔵 TIM A</h2><div class="players">Pemain 1 &amp; 2</div><div class="score" id="scoreA" aria-live="polite">0</div><button class="add" type="button" onclick="addPoint('A')">+1 POIN</button></div>
@@ -76,7 +86,112 @@ let lastCommandKey = "";
 let wakeLock = null;
 let keepScreenAwake = false;
 let cameraStream = null;
+let calibrationPoints = [
+  {x:0.12,y:0.12}, {x:0.88,y:0.12},
+  {x:0.88,y:0.88}, {x:0.12,y:0.88}
+];
+let calibrationVisible = true;
+let draggingPoint = -1;
+let calibrationSaved = false;
 
+
+function setupCalibrationCanvas() {
+  const canvas = document.getElementById("calibrationCanvas");
+  const stage = document.getElementById("cameraStage");
+  const rect = stage.getBoundingClientRect();
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  drawCalibration();
+}
+
+function drawCalibration() {
+  const canvas = document.getElementById("calibrationCanvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  if (!calibrationVisible) return;
+  const pts = calibrationPoints.map(p => ({x:(1-p.x)*w, y:(1-p.y)*h}));
+  ctx.save();
+  ctx.lineWidth = Math.max(2, w/450);
+  ctx.strokeStyle = "#39e6a0";
+  ctx.fillStyle = "rgba(57,230,160,0.10)";
+  ctx.beginPath();
+  pts.forEach((p,i) => i ? ctx.lineTo(p.x,p.y) : ctx.moveTo(p.x,p.y));
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  pts.forEach((p,i) => {
+    ctx.beginPath(); ctx.arc(p.x,p.y,Math.max(8,w/55),0,Math.PI*2);
+    ctx.fillStyle = "#ffffff"; ctx.fill();
+    ctx.lineWidth = Math.max(2,w/500); ctx.strokeStyle = "#087b58"; ctx.stroke();
+    ctx.fillStyle = "#101827"; ctx.font = `bold ${Math.max(12,w/38)}px system-ui`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(String(i+1),p.x,p.y);
+  });
+  ctx.restore();
+}
+
+function pointerPosition(event) {
+  const rect = document.getElementById("cameraStage").getBoundingClientRect();
+  // Elemen stage diputar 180 derajat, sehingga koordinat perlu dibalik.
+  return {x:1-(event.clientX-rect.left)/rect.width, y:1-(event.clientY-rect.top)/rect.height};
+}
+
+const calibrationCanvas = document.getElementById("calibrationCanvas");
+calibrationCanvas.addEventListener("pointerdown", event => {
+  if (!calibrationVisible) return;
+  const pos = pointerPosition(event);
+  const stage = document.getElementById("cameraStage");
+  const rect = stage.getBoundingClientRect();
+  let best = 0.06;
+  calibrationPoints.forEach((p,i) => {
+    const d = Math.hypot((p.x-pos.x)*rect.width,(p.y-pos.y)*rect.height);
+    if (d < best*rect.width) { best = d/rect.width; draggingPoint = i; }
+  });
+  if (draggingPoint >= 0) { calibrationCanvas.setPointerCapture(event.pointerId); event.preventDefault(); }
+});
+calibrationCanvas.addEventListener("pointermove", event => {
+  if (draggingPoint < 0) return;
+  const p = pointerPosition(event);
+  calibrationPoints[draggingPoint] = {x:Math.min(0.99,Math.max(0.01,p.x)),y:Math.min(0.99,Math.max(0.01,p.y))};
+  calibrationSaved = false; drawCalibration(); updateCalibrationInfo();
+});
+function endCalibrationDrag(){draggingPoint=-1;}
+calibrationCanvas.addEventListener("pointerup",endCalibrationDrag);
+calibrationCanvas.addEventListener("pointercancel",endCalibrationDrag);
+window.addEventListener("resize", setupCalibrationCanvas);
+
+function updateCalibrationInfo(message) {
+  const info = document.getElementById("calibrationInfo");
+  info.textContent = message || (calibrationSaved ? "Kalibrasi tersimpan pada perangkat ini." : "Empat titik tersedia. Geser masing-masing titik ke empat sudut area lapangan.");
+}
+function resetCalibration() {
+  calibrationPoints = [{x:0.12,y:0.12},{x:0.88,y:0.12},{x:0.88,y:0.88},{x:0.12,y:0.88}];
+  calibrationSaved = false; calibrationVisible = true;
+  document.getElementById("toggleLinesButton").textContent = "Sembunyikan garis";
+  drawCalibration(); updateCalibrationInfo("Titik dikembalikan ke posisi awal. Geser ke sudut lapangan.");
+}
+function toggleCalibrationLines() {
+  calibrationVisible = !calibrationVisible;
+  document.getElementById("toggleLinesButton").textContent = calibrationVisible ? "Sembunyikan garis" : "Tampilkan garis";
+  drawCalibration();
+}
+function saveCalibration() {
+  try {
+    localStorage.setItem("badmintonCourtCalibration", JSON.stringify(calibrationPoints));
+    calibrationSaved = true; updateCalibrationInfo("Kalibrasi berhasil disimpan di browser perangkat ini.");
+  } catch(e) { updateCalibrationInfo("Gagal menyimpan kalibrasi pada browser."); }
+}
+function clearCalibration() {
+  localStorage.removeItem("badmintonCourtCalibration");
+  resetCalibration(); updateCalibrationInfo("Data kalibrasi tersimpan telah dihapus.");
+}
+try {
+  const saved = JSON.parse(localStorage.getItem("badmintonCourtCalibration") || "null");
+  if (Array.isArray(saved) && saved.length === 4 && saved.every(p => Number.isFinite(p.x) && Number.isFinite(p.y))) {
+    calibrationPoints = saved; calibrationSaved = true;
+  }
+} catch(e) {}
+requestAnimationFrame(setupCalibrationCanvas);
 
 async function startCamera() {
   const video = document.getElementById("cameraPreview");
@@ -110,6 +225,7 @@ async function startCamera() {
     });
     video.srcObject = cameraStream;
     await video.play();
+    setupCalibrationCanvas();
     startButton.disabled = true;
     stopButton.disabled = false;
     status.textContent = "Kamera depan aktif. Video langsung sedang ditampilkan.";
