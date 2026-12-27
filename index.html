@@ -12,7 +12,7 @@ body{margin:0;min-height:100vh;background:linear-gradient(160deg,#101827,#17263b
 main{width:min(100%,680px)}
 header{text-align:center;margin-bottom:22px}h1{font-size:clamp(24px,6vw,34px);margin:0 0 5px}.sub{color:var(--muted);font-size:14px}
 .camera-panel{margin:0 0 14px;padding:14px;background:var(--panel);border:1px solid #40516a;border-radius:16px}
-.camera-preview{width:100%;aspect-ratio:16/9;background:#080d15;border-radius:12px;display:block;object-fit:contain;transform:rotate(180deg)}
+.camera-preview{width:100%;aspect-ratio:16/9;background:#080d15;border-radius:12px;display:block;object-fit:contain}
 .camera-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:10px}.camera-actions button{background:#167a58}.camera-actions button.stop{background:#596579}.camera-status{margin-top:9px;text-align:center;min-height:18px;color:var(--muted);font-size:13px}.camera-note{font-size:12px;line-height:1.5;color:var(--muted);margin:8px 2px 0}
 .teams{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .team{background:var(--panel);border:1px solid #40516a;border-radius:18px;padding:18px 12px;text-align:center}
@@ -38,7 +38,7 @@ button{border:0;border-radius:12px;padding:15px 10px;font-size:16px;font-weight:
     <button type="button" id="stopCameraButton" class="stop" onclick="stopCamera()" disabled>⏹ Hentikan kamera</button>
   </div>
   <div class="camera-status" id="cameraStatus" aria-live="polite">Kamera belum diaktifkan.</div>
-  <div class="camera-note">Menggunakan kamera depan dengan tampilan diputar 180° agar tidak terbalik atas-bawah. Atur posisi HP agar seluruh lapangan terlihat. Tahap ini hanya menampilkan video langsung; AI belum melakukan deteksi objek.</div>
+  <div class="camera-note">Gunakan kamera belakang dan atur posisi HP agar seluruh lapangan terlihat. Tahap ini hanya menampilkan video langsung; AI belum melakukan deteksi objek.</div>
 </section>
 <section class="teams" aria-label="Papan skor">
   <div class="team a"><h2>🔵 TIM A</h2><div class="players">Pemain 1 &amp; 2</div><div class="score" id="scoreA" aria-live="polite">0</div><button class="add" type="button" onclick="addPoint('A')">+1 POIN</button></div>
