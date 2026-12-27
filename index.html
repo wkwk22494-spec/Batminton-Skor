@@ -13,7 +13,13 @@ main{width:min(100%,680px)}
 header{text-align:center;margin-bottom:22px}h1{font-size:clamp(24px,6vw,34px);margin:0 0 5px}.sub{color:var(--muted);font-size:14px}
 .camera-panel{margin:0 0 14px;padding:14px;background:var(--panel);border:1px solid #40516a;border-radius:16px}
 .camera-stage{position:relative;width:100%;aspect-ratio:16/9;background:#080d15;border-radius:12px;overflow:hidden;touch-action:none}.camera-preview{width:100%;height:100%;background:#080d15;display:block;object-fit:contain}.calibration-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}.calibration-tools{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.calibration-tools button{background:#43566f;font-size:14px;padding:12px 8px}.calibration-info{margin-top:9px;color:var(--muted);font-size:12px;line-height:1.5;text-align:center}
-.camera-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:10px}.camera-actions button{background:#167a58}.camera-actions button.stop{background:#596579}.camera-status{margin-top:9px;text-align:center;min-height:18px;color:var(--muted);font-size:13px}.camera-note{font-size:12px;line-height:1.5;color:var(--muted);margin:8px 2px 0}\n.ai-panel{margin-top:12px;padding:12px;background:#142236;border:1px solid #46617e;border-radius:12px}.ai-panel h3{font-size:16px;margin:0 0 9px}.ai-panel button{width:100%;background:#6654b8}.ai-panel button.active{background:#a43b48}.ai-status{margin-top:9px;text-align:center;color:#dce8f5;font-size:13px;min-height:18px}.ai-note{font-size:11px;line-height:1.5;color:var(--muted);margin-top:8px}
+.shuttle-panel{margin-top:13px;padding:12px;background:#142236;border:1px solid #46617e;border-radius:12px}
+.shuttle-panel h3{font-size:16px;margin:0 0 9px}
+.shuttle-panel button{width:100%;background:#6654b8}
+.shuttle-panel button.active{background:#a43b48}
+.shuttle-status,.shuttle-count{margin-top:8px;text-align:center;font-size:13px;color:#e3edf8;min-height:18px}
+.shuttle-note{font-size:11px;line-height:1.5;color:var(--muted);margin-top:8px}
+.camera-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:10px}.camera-actions button{background:#167a58}.camera-actions button.stop{background:#596579}.camera-status{margin-top:9px;text-align:center;min-height:18px;color:var(--muted);font-size:13px}.camera-note{font-size:12px;line-height:1.5;color:var(--muted);margin:8px 2px 0}
 .teams{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .team{background:var(--panel);border:1px solid #40516a;border-radius:18px;padding:18px 12px;text-align:center}
 .team.a{border-top:6px solid var(--blue)}.team.b{border-top:6px solid var(--red)}
@@ -30,7 +36,7 @@ button{border:0;border-radius:12px;padding:15px 10px;font-size:16px;font-weight:
 </head>
 <body>
 <main>
-<header><h1>🏸 BADMINTON AI SCORE</h1><div class="sub">Kamera + kalibrasi + deteksi pemain</div></header>
+<header><h1>🏸 BADMINTON AI SCORE</h1><div class="sub">Kamera langsung + papan skor</div></header>
 <section class="camera-panel" aria-label="Kamera pertandingan">
   <div class="camera-stage" id="cameraStage">
     <video id="cameraPreview" class="camera-preview" autoplay playsinline muted></video>
@@ -49,11 +55,12 @@ button{border:0;border-radius:12px;padding:15px 10px;font-size:16px;font-weight:
   </div>
   <div class="calibration-info" id="calibrationInfo">Kalibrasi belum dibuat. Aktifkan kamera, lalu geser empat titik ke sudut-sudut lapangan yang terlihat.</div>
   <div class="camera-note">Tahap 2: tandai empat sudut area lapangan pada gambar. Geser titik putih dengan jari. Garis hanya menunjukkan area pilihan dan belum merupakan deteksi AI otomatis.</div>
-  <section class="ai-panel" aria-label="Deteksi pemain">
-    <h3>🤖 Tahap 3: Deteksi pemain</h3>
-    <button type="button" id="aiButton" onclick="togglePlayerAI()">Mulai deteksi pemain</button>
-    <div class="ai-status" id="aiStatus">AI belum dijalankan. Aktifkan kamera terlebih dahulu.</div>
-    <div class="ai-note">Model Pose Landmarker mendeteksi tubuh manusia dan menandai kerangkanya. Deteksi berjalan di perangkat melalui browser; koneksi internet diperlukan untuk memuat model pertama kali. Fitur ini belum membedakan Tim Biru dan Tim Merah atau menghitung skor.</div>
+  <section class="shuttle-panel" aria-label="Deteksi shuttlecock">
+    <h3>🏸 Tahap 3: Deteksi shuttlecock</h3>
+    <button type="button" id="shuttleButton" onclick="toggleShuttleDetection()">Mulai deteksi shuttlecock</button>
+    <div class="shuttle-status" id="shuttleStatus" aria-live="polite">Deteksi belum aktif. Aktifkan kamera terlebih dahulu.</div>
+    <div class="shuttle-count" id="shuttleCount">Kandidat terdeteksi: 0</div>
+    <div class="shuttle-note">Mode eksperimen: mencari objek kecil, terang, dan bergerak dari perubahan antar-frame. Ini belum model AI shuttlecock terlatih, sehingga pantulan cahaya atau gerakan lain dapat terdeteksi sebagai kandidat.</div>
   </section>
 </section>
 <section class="teams" aria-label="Papan skor">
@@ -99,12 +106,12 @@ let calibrationPoints = [
 let calibrationVisible = true;
 let draggingPoint = -1;
 let calibrationSaved = false;
-let poseLandmarker = null;
-let aiActive = false;
-let aiFrameTimer = null;
-let aiBusy = false;
-let latestPoses = [];
-let visionModulePromise = null;
+let shuttleDetectionActive = false;
+let shuttleTimer = null;
+let previousGrayFrame = null;
+let shuttleCandidates = [];
+let shuttleCanvas = null;
+let shuttleContext = null;
 
 
 function setupCalibrationCanvas() {
@@ -139,25 +146,15 @@ function drawCalibration() {
     ctx.fillStyle = "#101827"; ctx.font = `bold ${Math.max(12,w/38)}px system-ui`;
     ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(String(i+1),p.x,p.y);
   });
-  // Overlay hasil deteksi pose; koordinat mengikuti frame video yang tampil.
-  if (latestPoses.length) {
-    latestPoses.forEach((landmarks, index) => {
-      const visible = landmarks.filter(l => (l.visibility ?? 1) > 0.35);
-      if (visible.length < 5) return;
-      const xs = visible.map(l => (1-l.x)*w), ys = visible.map(l => (1-l.y)*h);
-      const x0 = Math.max(0,Math.min(...xs)-w*0.015), x1 = Math.min(w,Math.max(...xs)+w*0.015);
-      const y0 = Math.max(0,Math.min(...ys)-h*0.015), y1 = Math.min(h,Math.max(...ys)+h*0.015);
-      ctx.strokeStyle = "#ffd166"; ctx.lineWidth = Math.max(2,w/300);
-      ctx.strokeRect(x0,y0,x1-x0,y1-y0);
-      ctx.fillStyle = "#ffd166"; ctx.font = `bold ${Math.max(12,w/34)}px system-ui`;
-      ctx.textAlign = "left"; ctx.textBaseline = "bottom";
-      ctx.fillText(`P${index+1}`,x0,Math.max(12,y0-3));
-      visible.forEach(l => {
-        ctx.beginPath(); ctx.arc((1-l.x)*w,(1-l.y)*h,Math.max(2,w/180),0,Math.PI*2);
-        ctx.fill();
-      });
-    });
-  }
+  // Kandidat shuttlecock ditandai lingkaran oranye.
+  shuttleCandidates.forEach(c => {
+    const x = c.x / 320 * w, y = c.y / 180 * h;
+    ctx.beginPath(); ctx.arc(x,y,Math.max(9,w/32),0,Math.PI*2);
+    ctx.strokeStyle = "#ff9f1c"; ctx.lineWidth = Math.max(3,w/220); ctx.stroke();
+    ctx.fillStyle = "#ff9f1c"; ctx.font = `bold ${Math.max(10,w/42)}px system-ui`;
+    ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+    ctx.fillText("KOK?",x,y-Math.max(8,w/40));
+  });
   ctx.restore();
 }
 
@@ -224,96 +221,120 @@ try {
 } catch(e) {}
 requestAnimationFrame(setupCalibrationCanvas);
 
-async function loadPoseModel() {
-  if (poseLandmarker) return poseLandmarker;
-  if (!visionModulePromise) {
-    visionModulePromise = import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm");
-  }
-  const vision = await visionModulePromise;
-  const fileset = await vision.FilesetResolver.forVisionTasks(
-    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
-  );
-  const options = {
-    baseOptions: {
-      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
-      delegate: "CPU"
-    },
-    runningMode: "VIDEO",
-    numPoses: 4,
-    minPoseDetectionConfidence: 0.45,
-    minPosePresenceConfidence: 0.45,
-    minTrackingConfidence: 0.45
-  };
-  poseLandmarker = await vision.PoseLandmarker.createFromOptions(fileset, options);
-  return poseLandmarker;
-}
 
-async function togglePlayerAI() {
-  const button = document.getElementById("aiButton");
-  const status = document.getElementById("aiStatus");
-  if (aiActive) {
-    stopPlayerAI();
+function toggleShuttleDetection() {
+  const button = document.getElementById("shuttleButton");
+  const status = document.getElementById("shuttleStatus");
+  if (shuttleDetectionActive) {
+    stopShuttleDetection();
     return;
   }
   if (!cameraStream || !document.getElementById("cameraPreview").videoWidth) {
-    status.textContent = "Aktifkan kamera dan tunggu video tampil sebelum menjalankan AI.";
+    status.textContent = "Aktifkan kamera dan tunggu video tampil terlebih dahulu.";
     return;
   }
-  if (!window.isSecureContext) {
-    status.textContent = "AI memerlukan halaman HTTPS.";
-    return;
-  }
-  button.disabled = true;
-  status.textContent = "Memuat model deteksi pose. Pertama kali mungkin perlu waktu dan koneksi internet...";
-  try {
-    await loadPoseModel();
-    aiActive = true;
-    button.disabled = false;
-    button.textContent = "Hentikan deteksi pemain";
-    button.classList.add("active");
-    status.textContent = "AI aktif. Mencari pemain di dalam gambar...";
-    runPoseDetection();
-  } catch (error) {
-    button.disabled = false;
-    status.textContent = `Model AI gagal dimuat: ${error.message || error.name}. Periksa koneksi internet lalu coba lagi.`;
-  }
+  shuttleCanvas = document.createElement("canvas");
+  shuttleCanvas.width = 320;
+  shuttleCanvas.height = 180;
+  shuttleContext = shuttleCanvas.getContext("2d", {willReadFrequently:true});
+  previousGrayFrame = null;
+  shuttleCandidates = [];
+  shuttleDetectionActive = true;
+  button.textContent = "Hentikan deteksi shuttlecock";
+  button.classList.add("active");
+  status.textContent = "Menganalisis perubahan gambar untuk mencari kandidat kok...";
+  detectShuttleFrame();
 }
 
-function runPoseDetection() {
-  if (!aiActive || aiBusy) return;
+function detectShuttleFrame() {
+  if (!shuttleDetectionActive) return;
   const video = document.getElementById("cameraPreview");
-  if (video.readyState < 2) {
-    aiFrameTimer = setTimeout(runPoseDetection, 500);
+  if (!cameraStream || video.readyState < 2) {
+    shuttleTimer = setTimeout(detectShuttleFrame, 250);
     return;
   }
-  aiBusy = true;
+
   try {
-    const result = poseLandmarker.detectForVideo(video, performance.now());
-    latestPoses = result.landmarks || [];
-    drawCalibration();
-    document.getElementById("aiStatus").textContent =
-      latestPoses.length
-        ? `Terdeteksi ${latestPoses.length} orang. Kerangka ditandai kotak kuning.`
-        : "Belum ada pemain terdeteksi. Periksa pencahayaan dan pastikan tubuh terlihat.";
-  } catch (error) {
-    document.getElementById("aiStatus").textContent = `Proses deteksi terganggu: ${error.message || error.name}.`;
-  } finally {
-    aiBusy = false;
+    shuttleContext.drawImage(video, 0, 0, 320, 180);
+    const frame = shuttleContext.getImageData(0, 0, 320, 180);
+    const data = frame.data;
+    const gray = new Uint8Array(320 * 180);
+    for (let i=0,p=0; i<data.length; i+=4,p++) {
+      gray[p] = (data[i]*0.299 + data[i+1]*0.587 + data[i+2]*0.114);
+    }
+
+    if (previousGrayFrame) {
+      const width=320, height=180;
+      const mask = new Uint8Array(width*height);
+      // Piksel harus cukup terang dan berubah nyata dibanding frame sebelumnya.
+      for (let y=2; y<height-2; y++) {
+        for (let x=2; x<width-2; x++) {
+          const i=y*width+x;
+          if (gray[i] > 165 && Math.abs(gray[i]-previousGrayFrame[i]) > 38) {
+            mask[i]=1;
+          }
+        }
+      }
+
+      const visited = new Uint8Array(width*height);
+      const candidates=[];
+      const queue = new Int32Array(width*height);
+      for (let i=0; i<mask.length; i++) {
+        if (!mask[i] || visited[i]) continue;
+        let head=0,tail=0,minX=width,minY=height,maxX=0,maxY=0;
+        visited[i]=1; queue[tail++]=i;
+        while(head<tail) {
+          const k=queue[head++], x=k%width, y=(k/width)|0;
+          minX=Math.min(minX,x); maxX=Math.max(maxX,x);
+          minY=Math.min(minY,y); maxY=Math.max(maxY,y);
+          for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) {
+            const nx=x+dx,ny=y+dy;
+            if(nx<1||ny<1||nx>=width-1||ny>=height-1) continue;
+            const ni=ny*width+nx;
+            if(mask[ni]&&!visited[ni]) {visited[ni]=1;queue[tail++]=ni;}
+          }
+        }
+        const bw=maxX-minX+1,bh=maxY-minY+1;
+        // Saring gumpalan besar seperti pemain atau perubahan cahaya luas.
+        if(tail>=2 && tail<=42 && bw<=12 && bh<=12) {
+          candidates.push({x:(minX+maxX)/2,y:(minY+maxY)/2,area:tail});
+        }
+      }
+      // Batasi jumlah penanda agar overlay tetap ringan.
+      shuttleCandidates = candidates.slice(0,5);
+      document.getElementById("shuttleCount").textContent =
+        "Kandidat terdeteksi: " + shuttleCandidates.length;
+      document.getElementById("shuttleStatus").textContent =
+        shuttleCandidates.length
+          ? "Ada objek kecil terang yang bergerak. Penanda oranye = kandidat, belum terverifikasi sebagai kok."
+          : "Belum ada kandidat. Pastikan kok terlihat dan pencahayaan cukup.";
+      drawCalibration();
+    } else {
+      document.getElementById("shuttleStatus").textContent = "Mengambil frame awal...";
+    }
+    previousGrayFrame = gray;
+  } catch(error) {
+    document.getElementById("shuttleStatus").textContent =
+      "Analisis gambar gagal: " + (error.message || error.name);
   }
-  if (aiActive) aiFrameTimer = setTimeout(runPoseDetection, 350);
+  if (shuttleDetectionActive) shuttleTimer = setTimeout(detectShuttleFrame, 110);
 }
 
-function stopPlayerAI() {
-  aiActive = false;
-  clearTimeout(aiFrameTimer);
-  latestPoses = [];
-  aiBusy = false;
+function stopShuttleDetection() {
+  shuttleDetectionActive = false;
+  clearTimeout(shuttleTimer);
+  previousGrayFrame = null;
+  shuttleCandidates = [];
   drawCalibration();
-  const button = document.getElementById("aiButton");
-  button.disabled = false;
-  button.textContent = "Mulai deteksi pemain";
-  button.classList.remove("active");
-  document.getElementById("aiStatus").textContent = "Deteksi pemain dihentikan.";
+  const button=document.getElementById("shuttleButton");
+  if(button) {
+    button.textContent="Mulai deteksi shuttlecock";
+    button.classList.remove("active");
+  }
+  const status=document.getElementById("shuttleStatus");
+  if(status) status.textContent="Deteksi shuttlecock dihentikan.";
+  const count=document.getElementById("shuttleCount");
+  if(count) count.textContent="Kandidat terdeteksi: 0";
 }
 
 async function startCamera() {
@@ -367,6 +388,7 @@ async function startCamera() {
 }
 
 function stopCamera() {
+  if (shuttleDetectionActive) stopShuttleDetection();
   const video = document.getElementById("cameraPreview");
   const status = document.getElementById("cameraStatus");
   if (cameraStream) {
@@ -380,6 +402,7 @@ function stopCamera() {
 }
 
 window.addEventListener("pagehide", () => {
+  if (shuttleDetectionActive) stopShuttleDetection();
   if (cameraStream) cameraStream.getTracks().forEach(track => track.stop());
 });
 
