@@ -51,6 +51,14 @@ button:disabled{opacity:.4;cursor:default}button:focus-visible,select:focus-visi
   <div class="voice-status" id="voiceStatus" aria-live="polite">Mode suara mati.</div>
   <div class="voice-commands" id="commands"></div>
   <label class="noise"><input type="checkbox" id="noisy" onchange="noisy=this.checked;update()"> Mode lapangan bising</label>
+  <div class="voice-help">Latih suara: tekan salah satu tombol, lalu ucapkan kata itu 3 kali, beri jeda tiap ucapan.</div>
+  <div class="voice-commands">
+    <button type="button" id="trainA" onclick="train(colors.A)"></button>
+    <button type="button" id="trainB" onclick="train(colors.B)"></button>
+    <button type="button" onclick="train('undo')">Latih “undo”</button>
+    <button type="button" onclick="clearTraining()">Hapus latihan</button>
+  </div>
+  <div class="voice-help" id="learnedInfo" aria-live="polite"></div>
   <div class="voice-help">Perintah diucapkan dalam bahasa Inggris. Untuk hasil terbaik, pakai mikrofon headset dekat mulut. Gunakan Chrome Android melalui HTTPS dan koneksi internet.</div>
 </section>
 <div class="message" id="message" aria-live="polite">Tekan +1 POIN untuk menambah skor tim.</div>
@@ -146,6 +154,42 @@ let colors = { A:"blue", B:"red" };
 let noisy = false;
 let muteUntil = 0;
 
+const VOICE_KEY = "badmintonVoice";
+let learned = {}; // kata -> daftar teks yang terdengar
+let training = null;
+try { learned = JSON.parse(localStorage.getItem(VOICE_KEY)) || {}; } catch (e) {}
+
+function train(word) {
+  if (!voiceActive) toggleVoice();
+  if (!voiceActive) return;
+  training = { word, left: 3 };
+  document.getElementById("learnedInfo").textContent = `Ucapkan “${word}” (3 kali lagi).`;
+}
+function learn(result) {
+  const { word } = training;
+  const taken = [...Object.keys(COLORS), "undo", "score", "voice off", "point", "correct",
+    ...Object.entries(ALIASES).filter(([k]) => k !== word).flatMap(([, v]) => v),
+    ...Object.entries(learned).filter(([k]) => k !== word).flatMap(([, v]) => v)];
+  const heard = Array.from(result).slice(0, 3)
+    .map(x => normalizeSpeech(x.transcript).replace(/^point /, ""))
+    .filter(p => p && p.split(" ").length <= 3 && !taken.includes(p) && !/^(point|correct) /.test(p) && p !== word);
+  learned[word] = [...new Set([...(learned[word] || []), ...heard])].slice(-12);
+  try { localStorage.setItem(VOICE_KEY, JSON.stringify(learned)); } catch (e) {}
+  training.left--;
+  const info = document.getElementById("learnedInfo");
+  if (training.left) info.textContent = `Ucapkan “${word}” (${training.left} kali lagi).`;
+  else {
+    info.textContent = `Latihan “${word}” selesai. Variasi tersimpan: ${learned[word].join(", ") || "tidak ada, sudah dikenali dengan tepat atau bentrok dengan perintah lain"}.`;
+    training = null;
+  }
+}
+function clearTraining() {
+  if (!confirm("Hapus semua latihan suara?")) return;
+  learned = {}; training = null;
+  try { localStorage.removeItem(VOICE_KEY); } catch (e) {}
+  document.getElementById("learnedInfo").textContent = "Latihan suara dihapus.";
+}
+
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
@@ -183,6 +227,7 @@ function update() {
   }
   document.querySelectorAll(".add").forEach(btn => btn.disabled = !!winner());
   document.getElementById("noisy").checked = noisy;
+  for (const t of ["A","B"]) document.getElementById("train" + t).textContent = `Latih “${colors[t]}”`;
   const p = noisy ? "point " : "";
   document.getElementById("commands").innerHTML = [
     `“${p}${colors.A}” → +1`, `“${p}${colors.B}” → +1`, "“undo”",
@@ -213,11 +258,11 @@ function normalizeSpeech(text) {
 }
 function parseCommand(raw) {
   const p = normalizeSpeech(raw);
-  if (p === "undo") return "UNDO";
+  if (p === "undo" || (learned.undo || []).includes(p)) return "UNDO";
   if (p === "score") return "READ";
   if (p === "voice off") return "OFF";
   for (const t of ["A","B"]) {
-    const words = [colors[t], ...(noisy ? [] : ALIASES[colors[t]] || [])];
+    const words = [colors[t], ...(noisy ? [] : ALIASES[colors[t]] || []), ...(learned[colors[t]] || [])];
     for (const w of words) {
       if (p === (noisy ? "point " : "") + w || p === "point " + w) return "ADD_" + t;
       if (p === "correct " + w) return "FIX_" + t;
@@ -259,6 +304,7 @@ function runVoiceCommand(command, raw) {
 
 function stopVoice(message = "Perintah suara dinonaktifkan.") {
   voiceActive = false;
+  training = null;
   clearTimeout(restartTimer);
   if (recognition) {
     recognition.onresult = recognition.onend = recognition.onerror = recognition.onstart = null;
@@ -292,6 +338,7 @@ function toggleVoice() {
     for (let i = event.resultIndex; i < event.results.length && voiceActive; i++) {
       const result = event.results[i];
       if (!result.isFinal || Date.now() < muteUntil) continue;
+      if (training) { learn(result); continue; }
       // Mode bising: hanya tebakan utama dengan keyakinan cukup (0 = tidak dilaporkan).
       const list = Array.from(result).slice(0, noisy ? 1 : 3)
         .filter(x => !noisy || !x.confidence || x.confidence >= 0.6);
