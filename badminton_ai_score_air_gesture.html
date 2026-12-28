@@ -24,7 +24,7 @@ button{border:0;border-radius:12px;padding:15px 10px;font-size:16px;font-weight:
 .controls{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.controls button{background:#34465f}.controls .reset{background:#596579}
 .message{text-align:center;color:var(--muted);font-size:13px;margin-top:16px;min-height:20px}
 .screen-panel{margin-top:14px;padding:12px;background:var(--panel);border:1px solid #40516a;border-radius:16px;text-align:center}.screen-panel button{width:100%;background:#43566f}.screen-panel button.active{background:#167a58}.screen-status{margin-top:8px;color:var(--muted);font-size:12px;min-height:18px}
-.gesture-panel{margin-top:14px;padding:14px;background:var(--panel);border:1px solid #40516a;border-radius:16px}.gesture-panel button{width:100%;background:#167a58}.gesture-panel button.active{background:#a43b48}.gesture-status{margin-top:9px;min-height:20px;text-align:center;color:var(--muted);font-size:13px}.gesture-help{margin-top:8px;color:var(--muted);font-size:12px;line-height:1.5}.gesture-indicator{display:flex;justify-content:center;gap:8px;margin-top:8px}.gesture-indicator span{padding:7px 10px;background:#26364b;border-radius:8px;font-size:12px}.voice-panel{margin-top:14px;padding:14px;background:var(--panel);border:1px solid #40516a;border-radius:16px}.voice-panel button{width:100%;background:#167a58}.voice-panel button.listening{background:#a43b48}.voice-status{margin-top:9px;min-height:20px;text-align:center;color:var(--muted);font-size:13px}.voice-help{margin-top:8px;color:var(--muted);font-size:12px;line-height:1.5}.voice-commands{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;color:var(--muted)}.voice-commands span{background:#26364b;padding:7px;border-radius:8px;text-align:center}
+.gesture-panel{margin-top:14px;padding:14px;background:var(--panel);border:1px solid #40516a;border-radius:16px}.gesture-panel button{width:100%;background:#167a58}.gesture-panel button.active{background:#a43b48}.gesture-status{margin-top:9px;min-height:20px;text-align:center;color:var(--muted);font-size:13px}.gesture-help{margin-top:8px;color:var(--muted);font-size:12px;line-height:1.5}.gesture-indicator{display:flex;justify-content:center;gap:8px;margin-top:8px}.gesture-indicator span{padding:7px 10px;background:#26364b;border-radius:8px;font-size:12px}.gesture-status[data-state="detect"]{color:#ffd166}.gesture-status[data-state="a"]{color:#55a5ff}.gesture-status[data-state="b"]{color:#ff7884}.gesture-status[data-state="success"]{color:#55e6a5}.gesture-progress{height:7px;background:#26364b;border-radius:99px;overflow:hidden;margin-top:10px}.gesture-progress>div{height:100%;width:0;background:#55e6a5;transition:width .06s linear}.gesture-metrics{font-size:11px;color:var(--muted);text-align:center;margin-top:6px}.voice-panel{margin-top:14px;padding:14px;background:var(--panel);border:1px solid #40516a;border-radius:16px}.voice-panel button{width:100%;background:#167a58}.voice-panel button.listening{background:#a43b48}.voice-status{margin-top:9px;min-height:20px;text-align:center;color:var(--muted);font-size:13px}.voice-help{margin-top:8px;color:var(--muted);font-size:12px;line-height:1.5}.voice-commands{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;color:var(--muted)}.voice-commands span{background:#26364b;padding:7px;border-radius:8px;text-align:center}
 @media(max-width:360px){body{padding:10px}.team{padding:14px 8px}.team h2{font-size:16px}.score{font-size:68px}}
 </style>
 </head>
@@ -64,9 +64,11 @@ button{border:0;border-radius:12px;padding:15px 10px;font-size:16px;font-weight:
 </section>
 <section class="gesture-panel" aria-label="Kontrol skor dengan gerakan jari">
   <button type="button" id="gestureButton" onclick="toggleGesture()">🖐️ Aktifkan kontrol gerakan jari</button>
-  <div class="gesture-status" id="gestureStatus" aria-live="polite">Nonaktif. Aktifkan kamera terlebih dahulu.</div>
+  <div class="gesture-status" id="gestureStatus" data-state="idle" aria-live="polite">Nonaktif. Aktifkan kamera terlebih dahulu.</div>
+  <div class="gesture-progress" aria-hidden="true"><div id="gestureProgressBar"></div></div>
+  <div class="gesture-metrics" id="gestureMetrics">Target deteksi 25 FPS · konfirmasi 400 ms</div>
   <div class="gesture-indicator"><span>☝️ 1 jari = Tim A +1</span><span>✌️ 2 jari = Tim B +1</span></div>
-  <div class="gesture-help">Arahkan tangan ke kamera dari jarak yang terlihat jelas. Tahan 1 atau 2 jari selama 1 detik. Kepalkan tangan atau turunkan tangan untuk kembali ke posisi netral. Setiap gerakan hanya dihitung sekali.</div>
+  <div class="gesture-help">Arahkan tangan ke kamera dari jarak yang terlihat jelas. Tahan 1 atau 2 jari selama sekitar 0,4 detik. Kepalkan tangan atau turunkan tangan untuk kembali ke posisi netral. Setiap gerakan hanya dihitung sekali.</div>
 </section>
 <section class="voice-panel" aria-label="Kontrol suara">
   <button type="button" id="voiceButton" onclick="toggleVoice()">🎙️ Aktifkan perintah suara</button>
@@ -225,8 +227,9 @@ async function startCamera() {
       audio: false,
       video: {
         facingMode: { exact: "user" },
-        width: { ideal: 1280 },
-        height: { ideal: 720 }
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+        frameRate: { ideal: 30, max: 30 }
       }
     });
     video.srcObject = cameraStream;
@@ -264,6 +267,7 @@ function stopCamera() {
 }
 
 window.addEventListener("pagehide", () => {
+  if (gestureActive) stopGesture();
   if (cameraStream) cameraStream.getTracks().forEach(track => track.stop());
 });
 
@@ -496,19 +500,35 @@ function resetScores() {
   document.getElementById("message").textContent = "Skor berhasil direset.";
 }
 
-// Air Gesture Score Control menggunakan MediaPipe Hands.
+// Air Gesture Score Control: pemrosesan ringan, stabilisasi, dan anti-poin-ganda.
+const GESTURE_HOLD_MS = 400;
+const GESTURE_COOLDOWN_MS = 300;
+const GESTURE_TARGET_FPS = 25;
+const GESTURE_INPUT_MAX_WIDTH = 640;
 let gestureActive = false;
 let handsDetector = null;
 let gestureBusy = false;
 let gestureStable = "";
 let gestureStableSince = 0;
 let gestureArmed = true;
-let gestureLastFrame = 0;
 let gestureLoopId = null;
 let gestureLastPointAt = 0;
+let gestureLastProcessAt = 0;
+let gestureNoHandSince = 0;
+let gestureNeutralSince = 0;
+let gestureSamples = [];
+let gestureInputCanvas = null;
+let gestureInputContext = null;
+let gestureLastUiAt = 0;
+let gestureFrameCount = 0;
+let gestureFpsStart = 0;
+let gestureHandedness = "";
 
-function setGestureStatus(message) {
-  document.getElementById("gestureStatus").textContent = message;
+function setGestureStatus(message, state = "idle", progress = 0) {
+  const status = document.getElementById("gestureStatus");
+  status.textContent = message;
+  status.dataset.state = state;
+  document.getElementById("gestureProgressBar").style.width = `${Math.max(0,Math.min(100,progress))}%`;
 }
 
 function loadMediaPipeHands() {
@@ -523,69 +543,84 @@ function loadMediaPipeHands() {
   });
 }
 
+function pointDistance(a,b) { return Math.hypot(a.x-b.x,a.y-b.y); }
+function isFingerExtended(lm, tip, pip) {
+  // Jarak relatif terhadap pergelangan lebih tahan terhadap rotasi tangan daripada membandingkan sumbu Y saja.
+  const wrist = lm[0];
+  return pointDistance(wrist,lm[tip]) > pointDistance(wrist,lm[pip]) * 1.12;
+}
 function classifyFingerGesture(landmarks) {
-  // Gunakan jari telunjuk dan tengah agar klasifikasi tidak bergantung pada orientasi ibu jari.
-  const indexUp = landmarks[8].y < landmarks[6].y - 0.025;
-  const middleUp = landmarks[12].y < landmarks[10].y - 0.025;
-  const ringUp = landmarks[16].y < landmarks[14].y - 0.025;
-  const pinkyUp = landmarks[20].y < landmarks[18].y - 0.025;
+  const indexUp = isFingerExtended(landmarks,8,6);
+  const middleUp = isFingerExtended(landmarks,12,10);
+  const ringUp = isFingerExtended(landmarks,16,14);
+  const pinkyUp = isFingerExtended(landmarks,20,18);
   if (indexUp && !middleUp && !ringUp && !pinkyUp) return "A";
   if (indexUp && middleUp && !ringUp && !pinkyUp) return "B";
   if (!indexUp && !middleUp && !ringUp && !pinkyUp) return "NEUTRAL";
   return "OTHER";
 }
+function majorityGesture(next) {
+  gestureSamples.push(next);
+  if (gestureSamples.length > 5) gestureSamples.shift();
+  const counts = gestureSamples.reduce((a,v)=>(a[v]=(a[v]||0)+1,a),{});
+  const best = Object.keys(counts).sort((a,b)=>counts[b]-counts[a])[0];
+  return counts[best] >= 4 ? best : "UNCERTAIN";
+}
+function updateGestureMetrics(now) {
+  gestureFrameCount++;
+  if (!gestureFpsStart) gestureFpsStart = now;
+  const elapsed = now - gestureFpsStart;
+  if (elapsed >= 1000) {
+    const fps = Math.round(gestureFrameCount * 1000 / elapsed);
+    document.getElementById("gestureMetrics").textContent = `Deteksi ${fps} FPS · konfirmasi ${GESTURE_HOLD_MS} ms · input maksimal 640 px`;
+    gestureFrameCount = 0; gestureFpsStart = now;
+  }
+}
 
 async function toggleGesture() {
   const button = document.getElementById("gestureButton");
-  if (gestureActive) {
-    stopGesture();
-    return;
-  }
-  if (!cameraStream || !document.getElementById("cameraPreview").videoWidth) {
-    setGestureStatus("Aktifkan kamera depan terlebih dahulu.");
-    return;
-  }
-  if (!window.isSecureContext) {
-    setGestureStatus("Fitur memerlukan halaman HTTPS.");
-    return;
-  }
+  if (gestureActive) { stopGesture(); return; }
+  const video = document.getElementById("cameraPreview");
+  if (!cameraStream || !video.videoWidth) { setGestureStatus("Aktifkan kamera depan terlebih dahulu."); return; }
+  if (!window.isSecureContext) { setGestureStatus("Fitur memerlukan halaman HTTPS."); return; }
   button.disabled = true;
   setGestureStatus("Memuat model deteksi tangan...");
   try {
     await loadMediaPipeHands();
-    handsDetector = new Hands({locateFile: file =>
-      `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
-    handsDetector.setOptions({
-      maxNumHands: 1,
-      modelComplexity: 0,
-      minDetectionConfidence: 0.7,
-      minTrackingConfidence: 0.65
-    });
+    handsDetector = new Hands({locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+    handsDetector.setOptions({maxNumHands:1, modelComplexity:0, minDetectionConfidence:0.65, minTrackingConfidence:0.60});
     handsDetector.onResults(onGestureResults);
-    gestureActive = true;
-    gestureArmed = true;
-    gestureStable = "";
+    gestureInputCanvas = document.createElement("canvas");
+    const scale = Math.min(1, GESTURE_INPUT_MAX_WIDTH / video.videoWidth);
+    gestureInputCanvas.width = Math.max(1,Math.round(video.videoWidth*scale));
+    gestureInputCanvas.height = Math.max(1,Math.round(video.videoHeight*scale));
+    gestureInputContext = gestureInputCanvas.getContext("2d",{alpha:false,desynchronized:true});
+    gestureActive = true; gestureArmed = true; gestureStable = "";
+    gestureSamples = []; gestureNoHandSince = 0; gestureNeutralSince = 0;
+    gestureLastProcessAt = 0; gestureLastPointAt = 0; gestureFpsStart = 0; gestureFrameCount = 0; gestureHandedness = "";
     button.textContent = "⏹ Matikan kontrol gerakan jari";
     button.classList.add("active");
-    setGestureStatus("Aktif. Tunjukkan 1 jari untuk Tim A atau 2 jari untuk Tim B.");
-    processGestureFrame();
+    setGestureStatus("Aktif. Tunjukkan satu atau dua jari ke kamera.","idle");
+    gestureLoopId = requestAnimationFrame(processGestureFrame);
   } catch (error) {
     setGestureStatus("Gagal mengaktifkan deteksi: " + error.message);
     if (handsDetector) { try { handsDetector.close(); } catch(e) {} }
     handsDetector = null;
-  } finally {
-    button.disabled = false;
-  }
+  } finally { button.disabled = false; }
 }
 
-async function processGestureFrame() {
+async function processGestureFrame(timestamp) {
   if (!gestureActive || !handsDetector) return;
   const video = document.getElementById("cameraPreview");
-  if (video.readyState >= 2 && video.currentTime !== gestureLastFrame && !gestureBusy) {
+  const interval = 1000 / GESTURE_TARGET_FPS;
+  if (!gestureBusy && video.readyState >= 2 && timestamp - gestureLastProcessAt >= interval) {
     gestureBusy = true;
-    gestureLastFrame = video.currentTime;
-    try { await handsDetector.send({image: video}); }
-    catch (error) { setGestureStatus("Pemrosesan tangan terganggu: " + error.message); }
+    gestureLastProcessAt = timestamp;
+    try {
+      gestureInputContext.drawImage(video,0,0,gestureInputCanvas.width,gestureInputCanvas.height);
+      await handsDetector.send({image:gestureInputCanvas});
+      updateGestureMetrics(timestamp);
+    } catch (error) { setGestureStatus("Pemrosesan tangan terganggu: " + error.message,"idle"); }
     finally { gestureBusy = false; }
   }
   if (gestureActive) gestureLoopId = requestAnimationFrame(processGestureFrame);
@@ -593,46 +628,64 @@ async function processGestureFrame() {
 
 function onGestureResults(results) {
   if (!gestureActive) return;
+  const now = performance.now();
   const hands = results.multiHandLandmarks || [];
   if (!hands.length) {
-    gestureStable = "";
-    gestureStableSince = 0;
-    gestureArmed = true;
-    setGestureStatus("Tangan belum terdeteksi. Tampilkan tangan di depan kamera.");
+    gestureSamples = []; gestureStable = ""; gestureStableSince = 0; gestureNeutralSince = 0;
+    if (!gestureNoHandSince) gestureNoHandSince = now;
+    // Tangan yang hilang sesaat tidak langsung mengaktifkan ulang. Harus tidak terlihat selama 650 ms.
+    if (!gestureArmed && now - gestureNoHandSince >= 650 && now - gestureLastPointAt >= GESTURE_COOLDOWN_MS) {
+      gestureArmed = true;
+      setGestureStatus("Tangan dilepas. Siap menerima gerakan berikutnya.","idle");
+    } else if (gestureArmed) setGestureStatus("Tangan belum terdeteksi. Tampilkan tangan di depan kamera.","idle");
     return;
   }
-  const gesture = classifyFingerGesture(hands[0]);
+  gestureNoHandSince = 0;
+  const handed = results.multiHandedness?.[0]?.classification?.[0]?.label || "unknown";
+  if (gestureHandedness && handed !== "unknown" && handed !== gestureHandedness) {
+    // Pergantian tangan yang terlacak membatalkan progres agar dua tangan tidak menyambung satu perintah.
+    gestureSamples = []; gestureStable = ""; gestureStableSince = 0; gestureNeutralSince = 0;
+  }
+  if (handed !== "unknown") gestureHandedness = handed;
+  const rawGesture = classifyFingerGesture(hands[0]);
+  const gesture = majorityGesture(rawGesture);
+  if (gesture === "UNCERTAIN") return;
+
   if (gesture === "NEUTRAL") {
-    gestureStable = "";
-    gestureStableSince = 0;
-    gestureArmed = true;
-    setGestureStatus("Posisi netral. Siap menerima gerakan berikutnya.");
+    gestureStable = ""; gestureStableSince = 0;
+    if (!gestureNeutralSince) gestureNeutralSince = now;
+    if (now - gestureNeutralSince >= 250) {
+      gestureArmed = true;
+      setGestureStatus("Posisi netral. Siap menerima gerakan berikutnya.","idle");
+    } else setGestureStatus("Posisi netral terdeteksi...","detect");
     return;
   }
+  gestureNeutralSince = 0;
   if (gesture !== "A" && gesture !== "B") {
-    gestureStable = "";
-    gestureStableSince = 0;
-    setGestureStatus("Gerakan tidak dikenali. Gunakan tepat 1 atau 2 jari.");
+    gestureStable = ""; gestureStableSince = 0;
+    setGestureStatus("Gerakan tidak dikenali. Gunakan tepat satu atau dua jari.","detect");
     return;
   }
   if (!gestureArmed) {
-    setGestureStatus("Gerakan sudah dihitung. Kembalikan tangan ke posisi netral.");
+    setGestureStatus("Poin sudah dihitung. Kepalkan tangan atau turunkan tangan sebelum poin berikutnya.","idle");
     return;
   }
   if (gestureStable !== gesture) {
-    gestureStable = gesture;
-    gestureStableSince = performance.now();
-    setGestureStatus(`Gerakan ${gesture === "A" ? "1 jari" : "2 jari"} terdeteksi. Tahan...`);
+    gestureStable = gesture; gestureStableSince = now;
+    setGestureStatus(`Gerakan ${gesture === "A" ? "1 jari / Tim A" : "2 jari / Tim B"} terdeteksi. Tahan...`,gesture.toLowerCase(),0);
     return;
   }
-  const heldFor = performance.now() - gestureStableSince;
-  if (heldFor >= 1000 && Date.now() - gestureLastPointAt > 1200) {
+  const heldFor = now - gestureStableSince;
+  const progress = Math.min(100,heldFor/GESTURE_HOLD_MS*100);
+  if (now - gestureLastUiAt > 70) {
+    setGestureStatus(`Konfirmasi ${gesture === "A" ? "Tim A" : "Tim B"}: ${Math.min(100,Math.round(progress))}%`,gesture.toLowerCase(),progress);
+    gestureLastUiAt = now;
+  }
+  if (heldFor >= GESTURE_HOLD_MS && now - gestureLastPointAt >= GESTURE_COOLDOWN_MS) {
     gestureArmed = false;
-    gestureLastPointAt = Date.now();
-    addPoint(gesture, "gerakan jari");
-    setGestureStatus(`Berhasil: Tim ${gesture === "A" ? "A (biru)" : "B (merah)"} +1. Kembali ke posisi netral untuk poin berikutnya.`);
-  } else if (heldFor < 1000) {
-    setGestureStatus(`Tahan gerakan... ${Math.ceil((1000-heldFor)/100)/10} detik`);
+    gestureLastPointAt = now;
+    addPoint(gesture,"gerakan jari");
+    setGestureStatus(`Berhasil: Tim ${gesture === "A" ? "A (biru)" : "B (merah)"} +1. Kembali ke posisi netral untuk poin berikutnya.`,"success",100);
   }
 }
 
@@ -646,10 +699,12 @@ function stopGesture() {
   gestureStable = "";
   gestureStableSince = 0;
   gestureArmed = true;
+  gestureSamples = []; gestureInputCanvas = null; gestureInputContext = null;
+  gestureNoHandSince = 0; gestureNeutralSince = 0; gestureHandedness = "";
   const button = document.getElementById("gestureButton");
   button.textContent = "🖐️ Aktifkan kontrol gerakan jari";
   button.classList.remove("active");
-  setGestureStatus("Kontrol gerakan jari dimatikan.");
+  setGestureStatus("Kontrol gerakan jari dimatikan.","idle",0);
 }
 
 </script>
